@@ -4,6 +4,106 @@ export type PowerUpKind = 'racket' | 'coil' | 'pillow';
 
 export type LevelPacingRole = 'onboarding' | 'spike' | 'relief' | 'boss';
 
+export type NightThemeId = 'midnight' | 'monsoon' | 'crimson' | 'aurora' | 'dawn';
+
+export interface NightThemeConfig {
+  id: NightThemeId;
+  label: string;
+  wallTop: string;
+  wallMid: string;
+  wallBottom: string;
+  skyColor: string;
+  moonColor: string;
+  fullMoon: boolean;
+  curtainColor: string;
+  blanketTop: string;
+  blanketBottom: string;
+  weather: 'clear' | 'rain' | 'storm' | 'aurora' | 'dawn';
+}
+
+const NIGHT_THEMES: Record<NightThemeId, NightThemeConfig> = {
+  midnight: {
+    id: 'midnight',
+    label: 'Midnight Room',
+    wallTop: '#121a35',
+    wallMid: '#1d274b',
+    wallBottom: '#261f3a',
+    skyColor: '#091024',
+    moonColor: '#ffe58f',
+    fullMoon: false,
+    curtainColor: '#483b7a',
+    blanketTop: '#4f7cac',
+    blanketBottom: '#365880',
+    weather: 'clear',
+  },
+  monsoon: {
+    id: 'monsoon',
+    label: 'Monsoon Storm',
+    wallTop: '#0d2236',
+    wallMid: '#16324a',
+    wallBottom: '#1c243b',
+    skyColor: '#061322',
+    moonColor: '#bae6fd',
+    fullMoon: false,
+    curtainColor: '#37417a',
+    blanketTop: '#0ea5e9',
+    blanketBottom: '#0369a1',
+    weather: 'rain',
+  },
+  crimson: {
+    id: 'crimson',
+    label: 'Blood Moon Boss',
+    wallTop: '#261026',
+    wallMid: '#3a1833',
+    wallBottom: '#29152a',
+    skyColor: '#190814',
+    moonColor: '#fb7185',
+    fullMoon: true,
+    curtainColor: '#7f1d1d',
+    blanketTop: '#e11d48',
+    blanketBottom: '#9f1239',
+    weather: 'storm',
+  },
+  aurora: {
+    id: 'aurora',
+    label: 'Aurora Sky',
+    wallTop: '#0e242c',
+    wallMid: '#173840',
+    wallBottom: '#1f233c',
+    skyColor: '#05151d',
+    moonColor: '#a7f3d0',
+    fullMoon: false,
+    curtainColor: '#0f766e',
+    blanketTop: '#14b8a6',
+    blanketBottom: '#0f766e',
+    weather: 'aurora',
+  },
+  dawn: {
+    id: 'dawn',
+    label: 'Emperor Dusk',
+    wallTop: '#25163a',
+    wallMid: '#3c214f',
+    wallBottom: '#2b1b36',
+    skyColor: '#1c0f2e',
+    moonColor: '#fcd34d',
+    fullMoon: true,
+    curtainColor: '#6d28d9',
+    blanketTop: '#f59e0b',
+    blanketBottom: '#b45309',
+    weather: 'dawn',
+  },
+};
+
+export function getNightTheme(levelId: number): NightThemeConfig {
+  if (levelId % 10 === 5) return NIGHT_THEMES.crimson;
+  if (levelId % 10 === 0) return NIGHT_THEMES.dawn;
+  const mod = ((levelId - 1) % 10) + 1;
+  if (mod <= 2) return NIGHT_THEMES.midnight;
+  if (mod <= 4) return NIGHT_THEMES.monsoon;
+  if (mod <= 7) return NIGHT_THEMES.aurora;
+  return NIGHT_THEMES.dawn;
+}
+
 export interface SpawnWeights {
   normal: number;
   ninja: number;

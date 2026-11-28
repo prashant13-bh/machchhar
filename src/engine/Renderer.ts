@@ -1,4 +1,4 @@
-import { POWER_UP_META } from '../config/levels';
+import { getNightTheme, POWER_UP_META, type NightThemeConfig } from '../config/levels';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -15,6 +15,8 @@ import {
 
 export interface RenderContextState {
   timeSec: number;
+  levelId?: number;
+  reloadProgress?: number;
   sleeper: SleeperState;
   mosquitoes: Mosquito[];
   powerUps: FloatingPowerUp[];
@@ -54,11 +56,13 @@ export class CartoonRenderer {
   ): { scale: number; offsetX: number; offsetY: number } {
     ctx.save();
 
-    // Seamless night-bedroom outer backdrop so tall screens have no harsh floating rectangle
+    const theme = getNightTheme(state.levelId ?? 1);
+
+    // Seamless night-bedroom outer backdrop matching the active level theme
     const outerGrad = ctx.createLinearGradient(0, 0, 0, canvasHeight);
-    outerGrad.addColorStop(0, '#090e1e');
-    outerGrad.addColorStop(0.28, '#121a35');
-    outerGrad.addColorStop(0.75, '#192140');
+    outerGrad.addColorStop(0, theme.skyColor);
+    outerGrad.addColorStop(0.32, theme.wallTop);
+    outerGrad.addColorStop(0.75, theme.wallMid);
     outerGrad.addColorStop(1, '#0d0a16');
     ctx.fillStyle = outerGrad;
     ctx.fillRect(0, 0, canvasWidth, canvasHeight);
@@ -75,10 +79,10 @@ export class CartoonRenderer {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    this.drawBedroom(ctx, state.timeSec, state.coilActive);
+    this.drawBedroom(ctx, state.timeSec, state.coilActive, theme);
     this.drawMoonlightMotes(ctx, state.timeSec);
     this.drawDottedAimLine(ctx, state.sleeper, state.timeSec, state.racketActive);
-    this.drawBedAndSleeper(ctx, state.sleeper, state.timeSec);
+    this.drawBedAndSleeper(ctx, state.sleeper, state.timeSec, theme, state.reloadProgress ?? 0);
     this.drawZzzBubbles(ctx, state.zzzs);
     this.drawPowerUps(ctx, state.powerUps, state.timeSec);
 
@@ -122,11 +126,16 @@ export class CartoonRenderer {
     return { scale, offsetX, offsetY };
   }
 
-  private drawBedroom(ctx: CanvasRenderingContext2D, timeSec: number, coilActive: boolean): void {
+  private drawBedroom(
+    ctx: CanvasRenderingContext2D,
+    timeSec: number,
+    coilActive: boolean,
+    theme: NightThemeConfig
+  ): void {
     const wallGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
-    wallGrad.addColorStop(0, '#121a35');
-    wallGrad.addColorStop(0.68, '#1d274b');
-    wallGrad.addColorStop(1, '#261f3a');
+    wallGrad.addColorStop(0, theme.wallTop);
+    wallGrad.addColorStop(0.68, theme.wallMid);
+    wallGrad.addColorStop(1, theme.wallBottom);
     ctx.fillStyle = wallGrad;
     ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -145,9 +154,24 @@ export class CartoonRenderer {
     const wy = 62;
     const ww = 136;
     const wh = 160;
-    ctx.fillStyle = '#091024';
+    ctx.fillStyle = theme.skyColor;
     this.roundRect(ctx, wx, wy, ww, wh, 10);
     ctx.fill();
+
+    if (theme.weather === 'aurora') {
+      const aurGrad = ctx.createLinearGradient(wx, wy + 20, wx + ww, wy + wh - 20);
+      aurGrad.addColorStop(0, 'rgba(20, 184, 166, 0.08)');
+      aurGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.28)');
+      aurGrad.addColorStop(1, 'rgba(167, 139, 250, 0.14)');
+      ctx.fillStyle = aurGrad;
+      ctx.fillRect(wx + 4, wy + 16 + Math.sin(timeSec * 1.3) * 6, ww - 8, 56);
+    } else if (theme.weather === 'dawn') {
+      const dawnGrad = ctx.createLinearGradient(wx, wy + 50, wx, wy + wh);
+      dawnGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+      dawnGrad.addColorStop(1, 'rgba(249, 115, 22, 0.34)');
+      ctx.fillStyle = dawnGrad;
+      ctx.fillRect(wx + 4, wy + 40, ww - 8, wh - 44);
+    }
 
     for (const s of this.stars) {
       const alpha = 0.45 + 0.5 * Math.sin(timeSec * 2.5 + s.twinkle);
@@ -157,17 +181,34 @@ export class CartoonRenderer {
       ctx.fill();
     }
 
-    ctx.fillStyle = '#ffe58f';
+    ctx.fillStyle = theme.moonColor;
     ctx.beginPath();
     ctx.arc(wx + 95, wy + 44, 21, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#091024';
-    ctx.beginPath();
-    ctx.arc(wx + 104, wy + 39, 17, 0, Math.PI * 2);
-    ctx.fill();
+    if (!theme.fullMoon) {
+      ctx.fillStyle = theme.skyColor;
+      ctx.beginPath();
+      ctx.arc(wx + 104, wy + 39, 17, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (theme.weather === 'rain' || theme.weather === 'storm') {
+      ctx.save();
+      ctx.strokeStyle = theme.weather === 'storm' ? 'rgba(251, 113, 133, 0.36)' : 'rgba(186, 230, 253, 0.42)';
+      ctx.lineWidth = 1.6;
+      for (let r = 0; r < 14; r++) {
+        const rx = wx + 10 + ((r * 23 + timeSec * 40) % (ww - 20));
+        const ry = wy + 10 + ((r * 37 + timeSec * 190) % (wh - 28));
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 5, ry + 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     const beamGrad = ctx.createLinearGradient(wx, wy, wx + 220, wy + 420);
-    beamGrad.addColorStop(0, 'rgba(180, 210, 255, 0.11)');
+    beamGrad.addColorStop(0, theme.id === 'crimson' ? 'rgba(251, 113, 133, 0.11)' : 'rgba(180, 210, 255, 0.11)');
     beamGrad.addColorStop(1, 'rgba(180, 210, 255, 0)');
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
@@ -191,7 +232,7 @@ export class CartoonRenderer {
     ctx.stroke();
 
     const sway = Math.sin(timeSec * 1.4) * 4;
-    ctx.fillStyle = '#483b7a';
+    ctx.fillStyle = theme.curtainColor;
     ctx.beginPath();
     ctx.moveTo(wx - 10, wy - 6);
     ctx.lineTo(wx + 32, wy - 6);
@@ -357,7 +398,13 @@ export class CartoonRenderer {
     ctx.restore();
   }
 
-  private drawBedAndSleeper(ctx: CanvasRenderingContext2D, sleeper: SleeperState, timeSec: number): void {
+  private drawBedAndSleeper(
+    ctx: CanvasRenderingContext2D,
+    sleeper: SleeperState,
+    timeSec: number,
+    theme: NightThemeConfig,
+    reloadProgress: number
+  ): void {
     const bedX = 48;
     const bedY = 536;
     const bedW = 326;
@@ -537,14 +584,31 @@ export class CartoonRenderer {
 
     ctx.restore();
 
-    // Cozy Blanket
+    // Cozy Blanket (themed per night biome)
     const blanketY = bedY + 74 - breath * 0.8;
     const blanketGrad = ctx.createLinearGradient(0, blanketY, 0, bedY + 170);
-    blanketGrad.addColorStop(0, '#4f7cac');
-    blanketGrad.addColorStop(1, '#365880');
+    blanketGrad.addColorStop(0, theme.blanketTop);
+    blanketGrad.addColorStop(1, theme.blanketBottom);
     ctx.fillStyle = blanketGrad;
     this.roundRect(ctx, bedX + 4, blanketY, bedW - 8, 104 + breath * 0.8, 22);
     ctx.fill();
+
+    if (reloadProgress > 0 && reloadProgress < 1) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(
+        sleeper.gunPivotX,
+        sleeper.gunPivotY - 26,
+        15,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * reloadProgress
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.fillStyle = '#90e0ef';
     this.roundRect(ctx, bedX + 4, blanketY, bedW - 8, 18, 12);

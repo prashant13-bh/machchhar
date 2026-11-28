@@ -68,7 +68,7 @@ import {
   isFeverCombo,
   resolveDefaultTheme,
 } from '../src/engine/GameRules';
-import { getLevelConfig, TOTAL_CAMPAIGN_LEVELS } from '../src/config/levels';
+import { getLevelConfig, getNightTheme, TOTAL_CAMPAIGN_LEVELS } from '../src/config/levels';
 import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService } from '../src/services/Storage';
 import { GameEngine } from '../src/engine/GameEngine';
 
@@ -176,6 +176,15 @@ test('Levels: campaign pacing, boss cadence, and endless wave generation', () =>
   const endlessBoss = getLevelConfig(15);
   assert.equal(endlessBoss.isBossLevel, true);
   assert.ok(endlessBoss.targetKills > getLevelConfig(10).targetKills);
+
+  // Distinct night themes per progression stage
+  assert.equal(getNightTheme(1).id, 'midnight');
+  assert.equal(getNightTheme(3).id, 'monsoon');
+  assert.equal(getNightTheme(3).weather, 'rain');
+  assert.equal(getNightTheme(5).id, 'crimson');
+  assert.equal(getNightTheme(5).fullMoon, true);
+  assert.equal(getNightTheme(6).id, 'aurora');
+  assert.equal(getNightTheme(10).id, 'dawn');
 });
 
 test('StorageService: defaults to dark theme, persists toggle, daily streak, and DDA', () => {
@@ -273,6 +282,65 @@ test('GameEngine: clip reload, Zap infinite fire, and pause/resume lifecycle', (
   assert.ok((lastHud?.racketMs ?? 0) > 0);
   for (let i = 0; i < 8; i++) fire();
   assert.equal(lastHud?.reloadMs, 0);
+
+  // Touch drag-aim on empty sky fires on release; direct target tap fires immediately
+  engine.startCampaignLevel(1);
+  const internal = engine as unknown as {
+    mosquitoes: Array<{
+      id: number;
+      kind: string;
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      radius: number;
+      hitRadius: number;
+      hp: number;
+      maxHp: number;
+      speed: number;
+      wingPhase: number;
+      wobblePhase: number;
+      wobbleFreq: number;
+      state: string;
+      stateTimer: number;
+      flashTimer: number;
+      points: number;
+      targetX: number;
+      targetY: number;
+    }>;
+    handlePointerDown: (e: unknown) => void;
+    handlePointerUp: (e: unknown) => void;
+  };
+  internal.mosquitoes.push({
+    id: 99,
+    kind: 'normal',
+    x: 160,
+    y: 260,
+    vx: 0,
+    vy: 0,
+    radius: 17,
+    hitRadius: 27,
+    hp: 1,
+    maxHp: 1,
+    speed: 60,
+    wingPhase: 0,
+    wobblePhase: 0,
+    wobbleFreq: 3,
+    state: 'flying',
+    stateTimer: 1000,
+    flashTimer: 0,
+    points: 100,
+    targetX: 210,
+    targetY: 562,
+  });
+
+  // Tapping directly on mosquito fires immediately on pointerdown and kills it
+  internal.handlePointerDown({ pointerType: 'touch', button: 0, clientX: 160, clientY: 260 });
+  assert.equal(internal.mosquitoes.length, 0);
+  assert.equal(lastHud?.ammo, 5);
+  // Lifting finger does not double-fire
+  internal.handlePointerUp({ pointerType: 'touch', button: 0, clientX: 160, clientY: 260 });
+  assert.equal(lastHud?.ammo, 5);
 
   engine.returnToMenu();
   assert.equal(engine.getPhase(), 'menu');

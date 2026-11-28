@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import {
   AdMob,
+  BannerAdPluginEvents,
   BannerAdPosition,
   BannerAdSize,
   InterstitialAdPluginEvents,
@@ -28,10 +29,24 @@ class AdManager {
         await AdMob.initialize({
           initializeForTesting: AD_CONFIG.useTestAds,
         });
+        void AdMob.addListener(BannerAdPluginEvents.SizeChanged, (info: { width?: number; height?: number }) => {
+          const h = typeof info?.height === 'number' && info.height > 0 ? info.height : 60;
+          this.setBannerOffset(this.bannerVisible ? h : 0);
+        });
+        void AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
+          this.setBannerOffset(0);
+        });
       } catch (err) {
         console.warn('[AdManager] Native AdMob init skipped:', err);
       }
     }
+  }
+
+  private setBannerOffset(heightPx: number): void {
+    if (typeof document === 'undefined') return;
+    const active = heightPx > 0;
+    document.body?.classList.toggle('has-ad-banner', active);
+    document.documentElement.style.setProperty('--ad-banner-height', `${Math.max(0, Math.round(heightPx))}px`);
   }
 
   async showBanner(): Promise<void> {
@@ -39,6 +54,7 @@ class AdManager {
     this.bannerVisible = true;
 
     if (this.isNative) {
+      this.setBannerOffset(64);
       try {
         const ids = getActiveAndroidAdIds();
         await AdMob.showBanner({
@@ -49,6 +65,7 @@ class AdManager {
           isTesting: AD_CONFIG.useTestAds,
         });
       } catch (err) {
+        this.setBannerOffset(0);
         console.warn('[AdManager] Native showBanner failed:', err);
       }
       return;
@@ -57,6 +74,7 @@ class AdManager {
     const slot = document.getElementById('web-banner-slot');
     if (slot && AD_CONFIG.web.enabled && AD_CONFIG.web.adsenseClientId) {
       slot.classList.remove('hidden');
+      this.setBannerOffset(50);
       if (!slot.dataset.rendered) {
         slot.dataset.rendered = '1';
         slot.innerHTML = `<ins class="adsbygoogle" style="display:inline-block;width:320px;height:50px" data-ad-client="${AD_CONFIG.web.adsenseClientId}" data-ad-slot="${AD_CONFIG.web.bannerSlotId}"></ins>`;
@@ -67,6 +85,7 @@ class AdManager {
   async hideBanner(): Promise<void> {
     if (!this.bannerVisible) return;
     this.bannerVisible = false;
+    this.setBannerOffset(0);
 
     if (this.isNative) {
       try {
@@ -103,13 +122,14 @@ class AdManager {
     this.levelsSinceInterstitial = 0;
 
     if (this.isNative) {
+      const handles: Array<{ remove: () => Promise<void> }> = [];
       try {
         const ids = getActiveAndroidAdIds();
         await AdMob.prepareInterstitial({
           adId: ids.interstitial,
           isTesting: AD_CONFIG.useTestAds,
         });
-        await new Promise<void>((resolve) => {
+        await new Promise<void>(async (resolve) => {
           let settled = false;
           const finish = () => {
             if (!settled) {
@@ -117,13 +137,15 @@ class AdManager {
               resolve();
             }
           };
-          void AdMob.addListener(InterstitialAdPluginEvents.Dismissed, finish);
-          void AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, finish);
+          handles.push(await AdMob.addListener(InterstitialAdPluginEvents.Dismissed, finish));
+          handles.push(await AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, finish));
           void AdMob.showInterstitial().catch(finish);
           setTimeout(finish, 8000);
         });
       } catch (err) {
         console.warn('[AdManager] Interstitial skipped:', err);
+      } finally {
+        await Promise.all(handles.map((h) => h.remove().catch(() => {})));
       }
       return;
     }
@@ -143,6 +165,7 @@ class AdManager {
 
   async showRewardedAd(rewardLabel: string): Promise<boolean> {
     if (this.isNative) {
+      const handles: Array<{ remove: () => Promise<void> }> = [];
       try {
         const ids = getActiveAndroidAdIds();
         await AdMob.prepareRewardVideoAd({
@@ -150,7 +173,7 @@ class AdManager {
           isTesting: AD_CONFIG.useTestAds,
         });
 
-        return await new Promise<boolean>((resolve) => {
+        return await new Promise<boolean>(async (resolve) => {
           let earned = false;
           let settled = false;
           const finish = (ok: boolean) => {
@@ -160,16 +183,20 @@ class AdManager {
             }
           };
 
-          void AdMob.addListener(RewardAdPluginEvents.Rewarded, () => {
-            earned = true;
-          });
-          void AdMob.addListener(RewardAdPluginEvents.Dismissed, () => finish(earned));
-          void AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => finish(false));
+          handles.push(
+            await AdMob.addListener(RewardAdPluginEvents.Rewarded, () => {
+              earned = true;
+            })
+          );
+          handles.push(await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => finish(earned)));
+          handles.push(await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => finish(false)));
           void AdMob.showRewardVideoAd().catch(() => finish(false));
         });
       } catch (err) {
         console.warn('[AdManager] Rewarded ad failed:', err);
         return false;
+      } finally {
+        await Promise.all(handles.map((h) => h.remove().catch(() => {})));
       }
     }
 

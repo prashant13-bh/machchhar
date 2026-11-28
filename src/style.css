@@ -20,6 +20,11 @@
   --hard-shadow: 0 4px 0 #1e293b;
   --hard-shadow-sm: 0 2px 0 #1e293b;
   --stage-shadow: 0 10px 0 #1e293b, 0 24px 48px rgba(15, 23, 42, 0.16);
+  --ad-banner-height: 0px;
+}
+
+body.has-ad-banner {
+  --ad-banner-offset: var(--ad-banner-height, 64px);
 }
 
 [data-theme='dark'] {
@@ -330,7 +335,7 @@ body {
 
 .hud-center-info {
   position: absolute;
-  bottom: calc(12px + env(safe-area-inset-bottom));
+  bottom: calc(12px + env(safe-area-inset-bottom) + var(--ad-banner-offset, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -339,6 +344,60 @@ body {
   gap: 6px;
   pointer-events: none;
   z-index: 5;
+}
+
+.hud-goal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 108px;
+}
+
+.hud-goal-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+}
+
+.hud-goal-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fbbf24, #38bdf8);
+  transition: width 0.16s ease-out;
+}
+
+.journey-strip {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.journey-dot {
+  height: 22px;
+  border-radius: 7px;
+  border: 1.5px solid var(--ink);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+}
+
+.journey-dot.done {
+  background: rgba(22, 163, 74, 0.22);
+  color: var(--accent-green);
+}
+
+.journey-dot.current {
+  background: var(--accent-gold);
+  color: #1e1b4b;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
 }
 
 .boss-bar-wrap {
@@ -383,7 +442,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(52px + env(safe-area-inset-top)) 14px calc(22px + env(safe-area-inset-bottom));
+  padding: calc(52px + env(safe-area-inset-top)) 14px calc(22px + env(safe-area-inset-bottom) + var(--ad-banner-offset, 0px));
   pointer-events: auto;
   z-index: 4;
 }
@@ -393,7 +452,7 @@ body {
   background: linear-gradient(180deg, rgba(10, 16, 34, 0.04) 0%, rgba(10, 16, 34, 0.35) 55%, rgba(10, 16, 34, 0.65) 100%);
   backdrop-filter: none;
   align-items: flex-end;
-  padding: 0 12px calc(16px + env(safe-area-inset-bottom));
+  padding: 0 12px calc(16px + env(safe-area-inset-bottom) + var(--ad-banner-offset, 0px));
 }
 
 .card {

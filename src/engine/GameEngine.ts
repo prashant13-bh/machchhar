@@ -1,5 +1,6 @@
 import {
   getLevelConfig,
+  getNightTheme,
   POWER_UP_META,
   type LevelConfig,
   type MosquitoKind,
@@ -60,7 +61,7 @@ export interface EngineCallbacks {
 }
 
 const CLIP_SIZE = 6;
-const RELOAD_DURATION_MS = 850;
+const RELOAD_DURATION_MS = 620;
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
@@ -82,6 +83,7 @@ export class GameEngine {
   private viewOffsetX = 0;
   private viewOffsetY = 0;
   private pointerDownActive = false;
+  private touchFiredOnDown = false;
   private keysHeld = { left: false, right: false };
   private dangerLevel = 0;
 
@@ -101,6 +103,7 @@ export class GameEngine {
   private reloadMs = 0;
 
   private spawnTimerMs = 0;
+  private midWaveTriggered = false;
   private bossSpawned = false;
   private zzzTimerMs = 0;
 
@@ -174,16 +177,18 @@ export class GameEngine {
     this.phase = 'playing';
 
     audioEngine.playMeme('memeChalo', true);
+    const theme = getNightTheme(levelId);
     const prefix = this.level.isBossLevel
       ? '👑 BOSS: '
       : this.level.role === 'spike'
         ? '🔥 HARD: '
         : '🌙 ';
-    this.addFloatingText(WORLD_WIDTH / 2, 200, `${prefix}${this.level.name.toUpperCase()}`, '#ffd166', 1.18);
+    this.addFloatingText(WORLD_WIDTH / 2, 195, `${prefix}${this.level.name.toUpperCase()}`, '#ffd166', 1.15);
+    this.addFloatingText(WORLD_WIDTH / 2, 228, `${theme.label} · ${this.level.targetKills} Targets`, '#38bdf8', 0.92);
     if (this.dda.statusLabel === 'Spicy!') {
-      this.addFloatingText(WORLD_WIDTH / 2, 240, '🌶️ WIN STREAK! EXTRA CHALLENGE!', '#fb7185', 1.0);
+      this.addFloatingText(WORLD_WIDTH / 2, 258, '🌶️ WIN STREAK! EXTRA CHALLENGE!', '#fb7185', 0.95);
     } else if (this.dda.statusLabel === 'Mercy') {
-      this.addFloatingText(WORLD_WIDTH / 2, 240, '🍀 EXTRA POWER-UPS ACTIVE!', '#4ade80', 1.0);
+      this.addFloatingText(WORLD_WIDTH / 2, 258, '🍀 EXTRA POWER-UPS ACTIVE!', '#4ade80', 0.95);
     }
 
     this.callbacks.onPhaseChange('playing');
@@ -274,7 +279,8 @@ export class GameEngine {
 
     this.ammo = CLIP_SIZE;
     this.reloadMs = 0;
-    this.spawnTimerMs = 450;
+    this.spawnTimerMs = 220;
+    this.midWaveTriggered = false;
     this.bossSpawned = false;
     this.racketMs = options?.starterPowerUp === 'racket' ? POWER_UP_META.racket.durationMs : 0;
     this.coilMs = options?.starterPowerUp === 'coil' ? POWER_UP_META.coil.durationMs : 0;
@@ -295,11 +301,13 @@ export class GameEngine {
     this.sleeper.mood = 'sleeping';
     this.sleeper.moodTimerMs = 0;
     this.sleeper.shakeTimerMs = 0;
-    this.sleeper.isAiming = false;
+    this.sleeper.isAiming = true;
     this.sleeper.aimLockedOn = false;
-    this.sleeper.rayEndX = 240;
+    this.sleeper.aimX = this.sleeper.gunPivotX;
+    this.sleeper.aimY = 240;
+    this.sleeper.rayEndX = this.sleeper.gunPivotX;
     this.sleeper.rayEndY = 60;
-    this.sleeper.gunAngle = -Math.PI / 2.2;
+    this.sleeper.gunAngle = -Math.PI / 2;
     this.sleeper.recoilTimerMs = 0;
     this.sleeper.muzzleFlashMs = 0;
     this.sleeper.speechBubble = null;
@@ -417,6 +425,21 @@ export class GameEngine {
     };
   }
 
+  private getRayTolerance(isZap: boolean): number {
+    const mercyPad = this.dda.statusLabel === 'Mercy' ? 6 : 0;
+    return (isZap ? 30 : 18) + mercyPad;
+  }
+
+  private hasTargetNear(wx: number, wy: number, pad = 28): boolean {
+    for (const m of this.mosquitoes) {
+      if (Math.hypot(wx - m.x, wy - m.y) <= m.hitRadius + pad) return true;
+    }
+    for (const p of this.powerUps) {
+      if (Math.hypot(wx - p.x, wy - p.y) <= p.radius + pad) return true;
+    }
+    return false;
+  }
+
   private refreshAimLock(): void {
     if (!this.sleeper.isAiming) {
       this.sleeper.aimLockedOn = false;
@@ -429,8 +452,7 @@ export class GameEngine {
     const roomEnd = this.computeRayRoomEnd(muzzleX, muzzleY, this.sleeper.gunAngle);
 
     const isZap = this.racketMs > 0;
-    const mercyPad = this.dda.statusLabel === 'Mercy' ? 6 : 0;
-    const rayTol = (isZap ? 26 : 12) + mercyPad;
+    const rayTol = this.getRayTolerance(isZap);
 
     // Find closest target along the entire extended laser ray!
     let bestDist = Infinity;
@@ -480,7 +502,8 @@ export class GameEngine {
 
     this.updateAimTarget(coords.wx, coords.wy);
 
-    // Zero-latency shot on desktop mouse press; touch stays drag-aim + release-fire
+    // Zero-latency shot on mouse press; on touch, fire immediately when tapping on/near a target,
+    // or enter precision drag-aim when pressing empty sky and release to fire.
     if (event.pointerType === 'mouse') {
       if (event.button === 0) {
         this.fireShot(this.sleeper.aimX, this.sleeper.aimY, this.sleeper.rayEndX, this.sleeper.rayEndY);
@@ -488,6 +511,14 @@ export class GameEngine {
       return;
     }
 
+    if (this.sleeper.aimLockedOn || this.hasTargetNear(coords.wx, coords.wy, 28)) {
+      this.touchFiredOnDown = true;
+      this.pointerDownActive = false;
+      this.fireShot(coords.wx, coords.wy, this.sleeper.rayEndX, this.sleeper.rayEndY);
+      return;
+    }
+
+    this.touchFiredOnDown = false;
     this.pointerDownActive = true;
   }
 
@@ -502,6 +533,10 @@ export class GameEngine {
 
   private handlePointerUp(event: PointerEvent): void {
     if (event.pointerType === 'mouse') return;
+    if (this.touchFiredOnDown) {
+      this.touchFiredOnDown = false;
+      return;
+    }
     if (!this.pointerDownActive) return;
     this.pointerDownActive = false;
     if (this.phase !== 'playing') return;
@@ -511,7 +546,6 @@ export class GameEngine {
       this.updateAimTarget(coords.wx, coords.wy);
     }
     this.fireShot(this.sleeper.aimX, this.sleeper.aimY, this.sleeper.rayEndX, this.sleeper.rayEndY);
-    this.sleeper.isAiming = false;
   }
 
   private fireShot(cursorX: number, cursorY: number, rayEndX: number, rayEndY: number): void {
@@ -577,17 +611,16 @@ export class GameEngine {
     this.totalShots += 1;
 
     // 2. Hit mosquitoes at tap/cursor OR anywhere along the extended dotted laser ray!
-    const mercyPad = this.dda.statusLabel === 'Mercy' ? 6 : 0;
-    const rayTol = (isZap ? 26 : 12) + mercyPad;
+    const rayTol = this.getRayTolerance(isZap);
     const hitIndices: number[] = [];
     for (let i = this.mosquitoes.length - 1; i >= 0; i--) {
       const m = this.mosquitoes[i];
       const hitAtReticle =
-        Math.hypot(cursorX - m.x, cursorY - m.y) <= m.hitRadius + rayTol ||
+        Math.hypot(cursorX - m.x, cursorY - m.y) <= m.hitRadius + rayTol + 6 ||
         Math.hypot(rayEndX - m.x, rayEndY - m.y) <= m.hitRadius + rayTol;
       const hitAlongRay =
         this.distPointToSegment(m.x, m.y, muzzleX, muzzleY, roomEnd.x, roomEnd.y) <=
-        m.hitRadius * 0.85 + rayTol;
+        m.hitRadius * 0.9 + rayTol;
 
       if (hitAtReticle || hitAlongRay) {
         hitIndices.push(i);
@@ -952,8 +985,12 @@ export class GameEngine {
       this.dangerLevel = 0;
     }
 
+    const activeLevelId =
+      this.mode === 'campaign' ? this.level.id : Math.max(1, Math.floor(this.kills / 10) + 1);
     const transform = this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, {
       timeSec: this.elapsedSec,
+      levelId: activeLevelId,
+      reloadProgress: this.reloadMs > 0 ? 1 - this.reloadMs / RELOAD_DURATION_MS : 0,
       sleeper: this.sleeper,
       mosquitoes: this.mosquitoes,
       powerUps: this.powerUps,
@@ -1071,6 +1108,21 @@ export class GameEngine {
       if (this.reloadMs === 0) {
         this.ammo = CLIP_SIZE;
         audioEngine.playReloadClick(true);
+      }
+    }
+
+    if (
+      this.mode === 'campaign' &&
+      !this.midWaveTriggered &&
+      this.level.targetKills >= 8 &&
+      this.kills >= Math.floor(this.level.targetKills * 0.5)
+    ) {
+      this.midWaveTriggered = true;
+      this.addFloatingText(WORLD_WIDTH / 2, 185, '⚡ MID-NIGHT SWARM!', '#38bdf8', 1.2);
+      this.spawnMosquito(this.pickMosquitoKind());
+      this.spawnMosquito(this.pickMosquitoKind());
+      if (this.powerUps.length < 2) {
+        this.spawnPowerUp(WORLD_WIDTH / 2 + (Math.random() - 0.5) * 120, 270);
       }
     }
 

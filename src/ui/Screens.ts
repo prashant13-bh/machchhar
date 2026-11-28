@@ -1,6 +1,7 @@
 import {
   BOOSTER_COSTS,
   getLevelConfig,
+  getNightTheme,
   TOTAL_CAMPAIGN_LEVELS,
   type PowerUpKind,
 } from '../config/levels';
@@ -231,10 +232,12 @@ export class UIController {
       scoreEl.textContent = `${hud.score.toLocaleString()} pts`;
     }
     if (goalEl) {
-      goalEl.textContent =
-        hud.mode === 'endless'
-          ? `${hud.kills} Blasted`
-          : `Night ${hud.levelId} · ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}`;
+      if (hud.mode === 'endless') {
+        goalEl.textContent = `${hud.kills} Blasted`;
+      } else {
+        const pct = Math.min(100, Math.round((hud.kills / Math.max(1, hud.targetKills)) * 100));
+        goalEl.innerHTML = `<div class="hud-goal-stack"><span>Night ${hud.levelId} · ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}</span><span class="hud-goal-track"><span class="hud-goal-fill" style="width:${pct}%"></span></span></div>`;
+      }
     }
     if (ammoEl) {
       if (hud.racketMs > 0) {
@@ -316,6 +319,14 @@ export class UIController {
     const dda = storage.computeDdaModifiers(nextLevel);
     const dailyBonus = storage.getDailyBonusStatus();
     const goalHint = storage.getNextGoalHint();
+    const journeyDots = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, idx) => {
+      const id = idx + 1;
+      const cleared = (save.starsByLevel[id] ?? 0) > 0;
+      const isCurrent = id === nextLevel;
+      const isBoss = id % 5 === 0;
+      const cls = cleared ? 'done' : isCurrent ? 'current' : '';
+      return `<span class="journey-dot ${cls}" title="Night ${id}">${isBoss ? '👑' : id}</span>`;
+    }).join('');
     const soundIcon = audioEngine.isMuted() ? SVG.soundOff : SVG.soundOn;
     const themeIcon = storage.getTheme() === 'light' ? SVG.moon : SVG.sun;
 
@@ -352,6 +363,8 @@ export class UIController {
               ? `<button id="claim-daily-btn" class="daily-bonus-btn">🌙 Claim Night Bonus · Day ${dailyBonus.nextStreak} <strong>(+${dailyBonus.rewardCoins} 🪙)</strong></button>`
               : `<div class="goal-pill">🎯 ${goalHint}</div>`
           }
+
+          <div class="journey-strip" aria-label="Campaign Nights Progress">${journeyDots}</div>
 
           <div class="stats-row">
             <div class="stat-box"><strong>${save.highScore.toLocaleString()}</strong><span>Best Score</span></div>
@@ -735,6 +748,7 @@ export class UIController {
     const tiles = Array.from({ length: maxDisplay }, (_, idx) => {
       const id = idx + 1;
       const cfg = getLevelConfig(id);
+      const theme = getNightTheme(id);
       const unlocked = id <= save.highestUnlockedLevel;
       const stars = save.starsByLevel[id] ?? 0;
       const starsHtml = unlocked ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '🔒 Locked';
@@ -746,7 +760,7 @@ export class UIController {
             <span>Night ${id} ${badge}</span>
             <span>${cfg.targetKills} 🦟</span>
           </div>
-          <div class="level-tile-sub">${cfg.name.replace(/^Night \d+:\s*/, '')}</div>
+          <div class="level-tile-sub">${cfg.name.replace(/^Night \d+:\s*/, '')} · ${theme.label}</div>
           <div class="level-tile-stars">${starsHtml}</div>
         </button>
       `;
@@ -871,6 +885,7 @@ export class UIController {
     if (!s) return;
     const starsHtml = '⭐'.repeat(s.stars) + '☆'.repeat(3 - s.stars);
     const nextCfg = getLevelConfig(s.levelId + 1);
+    const nextTheme = getNightTheme(s.levelId + 1);
 
     this.root.innerHTML = `
       <div class="screen-backdrop">
@@ -878,7 +893,7 @@ export class UIController {
           <div class="game-badge">SWEET DREAMS</div>
           <h2>${s.levelName} Cleared!</h2>
           <div class="stars-display">${starsHtml}</div>
-          <div class="goal-pill">Up Next: ${nextCfg.name}</div>
+          <div class="goal-pill">Up Next: ${nextCfg.name} (${nextTheme.label})</div>
           <div class="stats-row">
             <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
             <div class="stat-box"><strong>${s.accuracy}%</strong><span>Accuracy</span></div>

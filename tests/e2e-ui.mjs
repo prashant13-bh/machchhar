@@ -164,7 +164,30 @@ async function main() {
     assert.equal(themeState.hasPlay, true);
     assert.equal(themeState.hasDaily, true);
 
-    // 3. Claim Daily Bonus & verify Goal Pill appears
+    // 3. Verify 10-Night Journey strip, ad-banner safe spacing, Daily Bonus & Goal Pill
+    const journeyCount = await evalJs(cdp, `document.querySelectorAll('.journey-dot').length`);
+    assert.equal(journeyCount, 10, 'Campaign journey strip should show all 10 nights');
+
+    await evalJs(
+      cdp,
+      `document.body.classList.add('has-ad-banner');
+       document.documentElement.style.setProperty('--ad-banner-height', '64px');`
+    );
+    await sleep(60);
+    const footerBottom = await evalJs(
+      cdp,
+      `document.querySelector('.legal-footer').getBoundingClientRect().bottom`
+    );
+    assert.ok(
+      footerBottom <= 892 - 64 + 1,
+      `Menu card bottom (${footerBottom}) must stay above 64px AdMob banner`
+    );
+    await evalJs(
+      cdp,
+      `document.body.classList.remove('has-ad-banner');
+       document.documentElement.style.setProperty('--ad-banner-height', '0px');`
+    );
+
     await evalJs(cdp, `document.getElementById('claim-daily-btn').click()`);
     await sleep(100);
     const goalVisible = await evalJs(cdp, `Boolean(document.querySelector('.goal-pill'))`);
@@ -181,10 +204,11 @@ async function main() {
     await sleep(100);
     assert.equal(await evalJs(cdp, `document.documentElement.dataset.theme`), 'dark');
 
-    // 5. Verify gameplay flow: Play -> HUD -> Pause -> Resume -> Menu
+    // 5. Verify gameplay flow: Play -> HUD progress bar -> Pause -> Resume -> Menu
     await evalJs(cdp, `document.getElementById('play-btn').click()`);
     await sleep(250);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-score'))`), true);
+    assert.equal(await evalJs(cdp, `Boolean(document.querySelector('#hud-goal .hud-goal-fill'))`), true);
     await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
     await sleep(150);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('resume-btn'))`), true);
