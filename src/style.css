@@ -447,12 +447,129 @@ body {
   z-index: 4;
 }
 
-/* On Main Menu keep the moonlit bedroom & sleeping Uncle clearly visible above the dock! */
+/* On Main Menu keep Uncle's room visible above while sitting safely clear of bottom AdMob banners! */
 .screen-backdrop.menu-dock {
   background: linear-gradient(180deg, rgba(10, 16, 34, 0.04) 0%, rgba(10, 16, 34, 0.35) 55%, rgba(10, 16, 34, 0.65) 100%);
   backdrop-filter: none;
-  align-items: flex-end;
-  padding: 0 12px calc(16px + env(safe-area-inset-bottom) + var(--ad-banner-offset, 0px));
+  align-items: center;
+  justify-content: center;
+  padding: calc(96px + env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom) + var(--ad-banner-offset, 0px));
+}
+
+.profile-pill-btn {
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.08s ease;
+}
+
+.profile-pill-btn:active {
+  transform: translateY(2px);
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface-muted);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.profile-avatar-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  border: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  flex-shrink: 0;
+}
+
+.profile-input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 2px solid var(--ink);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.avatar-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.avatar-chip {
+  height: 36px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: var(--surface-muted);
+  font-size: 18px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.avatar-chip.active {
+  background: var(--accent-gold);
+  box-shadow: var(--hard-shadow-sm);
+}
+
+.skin-grid,
+.title-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+  margin-bottom: 11px;
+  max-height: 155px;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.skin-tile,
+.title-chip {
+  background: var(--surface-muted);
+  color: var(--text-main);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 7px 8px;
+  cursor: pointer;
+  font-size: 11px;
+  text-align: left;
+}
+
+.skin-tile.active,
+.title-chip.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--accent-sky);
+}
+
+.title-chip.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.skin-tile strong,
+.title-chip strong {
+  display: block;
+  font-size: 11.5px;
+}
+
+.skin-tile small,
+.title-chip small {
+  display: block;
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 .card {
@@ -950,6 +1067,10 @@ button {
 
 /* Compact phones */
 @media (max-width: 480px), (max-height: 740px) {
+  .screen-backdrop.menu-dock {
+    padding-top: calc(56px + env(safe-area-inset-top));
+  }
+
   .hud-bar {
     padding: calc(8px + env(safe-area-inset-top)) 10px 6px;
     gap: 6px;

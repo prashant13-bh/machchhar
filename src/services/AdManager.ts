@@ -45,8 +45,9 @@ class AdManager {
   private setBannerOffset(heightPx: number): void {
     if (typeof document === 'undefined') return;
     const active = heightPx > 0;
+    const reserved = active ? Math.max(76, Math.round(heightPx) + 16) : 0;
     document.body?.classList.toggle('has-ad-banner', active);
-    document.documentElement.style.setProperty('--ad-banner-height', `${Math.max(0, Math.round(heightPx))}px`);
+    document.documentElement.style.setProperty('--ad-banner-height', `${reserved}px`);
   }
 
   async showBanner(): Promise<void> {
@@ -54,12 +55,12 @@ class AdManager {
     this.bannerVisible = true;
 
     if (this.isNative) {
-      this.setBannerOffset(64);
+      this.setBannerOffset(76);
       try {
         const ids = getActiveAndroidAdIds();
         await AdMob.showBanner({
           adId: ids.banner,
-          adSize: BannerAdSize.ADAPTIVE_BANNER,
+          adSize: BannerAdSize.BANNER,
           position: BannerAdPosition.BOTTOM_CENTER,
           margin: 0,
           isTesting: AD_CONFIG.useTestAds,

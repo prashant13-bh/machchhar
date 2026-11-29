@@ -5,6 +5,13 @@ import {
   TOTAL_CAMPAIGN_LEVELS,
   type PowerUpKind,
 } from '../config/levels';
+import {
+  AVATAR_ICONS,
+  BLASTER_SKINS,
+  getBlasterSkin,
+  PLAYER_TITLES,
+  type BlasterSkinId,
+} from '../config/profile';
 import type { HudSnapshot } from '../engine/Entities';
 import type { GameEngine, GamePhase, RunSummary, StartRunOptions } from '../engine/GameEngine';
 import { adManager } from '../services/AdManager';
@@ -14,6 +21,7 @@ import { ACHIEVEMENTS, STAMINA_REFILL_COST, storage, type AchievementDef } from 
 
 type ScreenName =
   | 'menu'
+  | 'profile'
   | 'levels'
   | 'badges'
   | 'guide'
@@ -117,6 +125,7 @@ export class UIController {
           this.engine.resume();
         } else if (
           this.currentScreen === 'levels' ||
+          this.currentScreen === 'profile' ||
           this.currentScreen === 'badges' ||
           this.currentScreen === 'guide' ||
           this.currentScreen === 'legal' ||
@@ -319,6 +328,8 @@ export class UIController {
     const dda = storage.computeDdaModifiers(nextLevel);
     const dailyBonus = storage.getDailyBonusStatus();
     const goalHint = storage.getNextGoalHint();
+    const activeTitle = storage.getActiveTitleLabel();
+    const equippedSkin = getBlasterSkin(save.equippedSkin);
     const journeyDots = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, idx) => {
       const id = idx + 1;
       const cleared = (save.starsByLevel[id] ?? 0) > 0;
@@ -341,6 +352,7 @@ export class UIController {
         </div>
         <div class="hud-actions">
           ${save.winStreak >= 2 ? `<div class="hud-pill" style="color:var(--accent-pink)">🔥 ${save.winStreak}</div>` : ''}
+          <button id="menu-profile-btn" class="hud-pill profile-pill-btn" title="Profile &amp; Blaster Armory" style="max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${save.avatar} ${this.escapeHtml(save.nickname)}</button>
           <button id="menu-theme-btn" class="icon-btn" title="Switch Light / Dark">${themeIcon}</button>
           <button id="menu-guide-btn" class="icon-btn" title="Field Guide">${SVG.book}</button>
           <button id="menu-mute-btn" class="icon-btn" title="Toggle Sound (M)">${soundIcon}</button>
@@ -350,11 +362,11 @@ export class UIController {
       <div class="screen-backdrop menu-dock">
         <div class="card">
           <div class="game-badge">
-            ${nextCfg.role === 'spike' ? 'HARD NIGHT AHEAD' : nextCfg.role === 'boss' ? 'BOSS NIGHT' : 'RAAT KA DAAKU'}
+            ${nextCfg.role === 'spike' ? 'HARD NIGHT AHEAD' : nextCfg.role === 'boss' ? 'BOSS NIGHT' : 'RAAT KA DAAKU'} · ${this.escapeHtml(nextCfg.twistLabel)}
           </div>
           <h1 class="title-main">Machchhar</h1>
           <p class="subtitle">
-            Guard Uncle's midnight sleep — aim &amp; silence the singing swarm!
+            ${this.escapeHtml(activeTitle)} · ${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)} — Guard Uncle's sleep!
             ${dda.statusLabel === 'Spicy!' ? '<br><strong style="color:var(--accent-pink)">Win Streak Active: Speed Boosted!</strong>' : ''}
           </p>
 
@@ -435,6 +447,13 @@ export class UIController {
         nativeBridge.haptic('clear');
         this.renderMenu();
       }
+    });
+
+    this.root.querySelector('#menu-profile-btn')?.addEventListener('click', () => {
+      audioEngine.unlock();
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.renderProfileModal();
     });
 
     this.root.querySelector('#menu-mute-btn')?.addEventListener('click', () => {
@@ -585,6 +604,178 @@ export class UIController {
     `;
 
     this.root.querySelector('#badges-back-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderMenu();
+    });
+  }
+
+  private escapeHtml(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  private renderProfileModal(statusNote = ''): void {
+    this.stopStaminaTicker();
+    this.currentScreen = 'profile';
+    const save = storage.getData();
+    const stats = storage.getProfileStats();
+    const activeTitle = storage.getActiveTitleLabel();
+    const equippedSkin = getBlasterSkin(save.equippedSkin);
+
+    const avatarButtons = AVATAR_ICONS.map(
+      (icon) =>
+        `<button class="avatar-chip ${save.avatar === icon ? 'active' : ''}" data-avatar="${icon}" title="Choose Avatar">${icon}</button>`
+    ).join('');
+
+    const skinTiles = BLASTER_SKINS.map((skin) => {
+      const owned = save.unlockedSkins.includes(skin.id);
+      const equipped = save.equippedSkin === skin.id;
+      const statusLabel = equipped ? 'EQUIPPED' : owned ? 'OWNED' : `${skin.cost} 🪙`;
+      return `
+        <button class="skin-tile ${equipped ? 'active' : ''}" data-skin="${skin.id}">
+          <strong>${skin.icon} ${this.escapeHtml(skin.name)}</strong>
+          <small>${statusLabel} · ${this.escapeHtml(skin.desc)}</small>
+        </button>
+      `;
+    }).join('');
+
+    const titleChips = PLAYER_TITLES.map((t) => {
+      const unlocked = t.isUnlocked(stats);
+      const active = save.titleId === t.id;
+      return `
+        <button class="title-chip ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-title="${t.id}" ${unlocked ? '' : 'disabled'}>
+          <strong>${unlocked ? '🏷️' : '🔒'} ${this.escapeHtml(t.label)}</strong>
+          <small>${unlocked ? (active ? 'Active Title' : 'Tap to equip') : this.escapeHtml(t.requirementText)}</small>
+        </button>
+      `;
+    }).join('');
+
+    this.root.innerHTML = `
+      <div class="screen-backdrop">
+        <div class="card">
+          <div class="game-badge">SLEEPER PROFILE &amp; ARMORY · 🪙 ${save.coins}</div>
+          <div class="profile-header">
+            <div class="profile-avatar-lg">${save.avatar}</div>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
+                <input id="profile-nickname-input" class="profile-input" type="text" maxlength="16" value="${this.escapeHtml(save.nickname)}" aria-label="Player Nickname" />
+                <button id="profile-save-btn" class="top-icon-btn" style="padding:6px 10px;border-radius:9px;border:2px solid var(--ink);background:var(--accent-gold);color:#1e1b4b;font-weight:900;cursor:pointer;flex-shrink:0">SAVE</button>
+              </div>
+              <small style="color:var(--text-muted);font-weight:700">${this.escapeHtml(activeTitle)} · ${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)}</small>
+            </div>
+          </div>
+
+          <div class="avatar-row">${avatarButtons}</div>
+
+          <div class="stats-row">
+            <div class="stat-box"><strong>${stats.totalSwatted}</strong><span>Blasted</span></div>
+            <div class="stat-box"><strong>${stats.singersSilenced}</strong><span>DJsMuted</span></div>
+            <div class="stat-box"><strong>${stats.clutchSaves}</strong><span>Clutch</span></div>
+            <div class="stat-box"><strong>${stats.bossesDefeated}</strong><span>Bosses</span></div>
+          </div>
+
+          <div style="text-align:left;font-size:11px;font-weight:900;color:var(--text-muted);margin-bottom:4px;letter-spacing:0.06em">BLASTER ARMORY</div>
+          <div class="skin-grid">${skinTiles}</div>
+
+          <div style="text-align:left;font-size:11px;font-weight:900;color:var(--text-muted);margin-bottom:4px;letter-spacing:0.06em">FUNNY TITLES</div>
+          <div class="title-grid">${titleChips}</div>
+
+          ${statusNote ? `<p class="subtitle" style="margin-bottom:8px;color:var(--accent-gold-ink);font-weight:800">${this.escapeHtml(statusNote)}</p>` : ''}
+
+          <div class="btn-stack">
+            <button id="profile-share-btn" class="btn-reward">📤 SHARE MY RANK</button>
+            <button id="profile-back-btn" class="btn-primary">← BACK TO MENU</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const commitNickname = () => {
+      const input = this.root.querySelector('#profile-nickname-input') as HTMLInputElement | null;
+      if (!input) return;
+      const next = input.value.trim();
+      if (!next) {
+        this.renderProfileModal('Type a nickname first!');
+        return;
+      }
+      storage.updateProfile({ nickname: next });
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.renderProfileModal('Nickname updated!');
+    };
+
+    this.root.querySelector('#profile-save-btn')?.addEventListener('click', commitNickname);
+    this.root.querySelector('#profile-nickname-input')?.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') {
+        e.preventDefault();
+        commitNickname();
+      }
+    });
+
+    this.root.querySelectorAll('.avatar-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const avatar = (btn as HTMLElement).dataset.avatar;
+        if (!avatar) return;
+        storage.updateProfile({ avatar });
+        audioEngine.playUiClick();
+        nativeBridge.haptic('ui');
+        this.renderProfileModal('Avatar updated!');
+      });
+    });
+
+    this.root.querySelectorAll('.skin-tile').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const skinId = (btn as HTMLElement).dataset.skin as BlasterSkinId | undefined;
+        if (!skinId) return;
+        const result = storage.buyOrEquipSkin(skinId);
+        if (result.action === 'insufficient') {
+          audioEngine.playUiClick();
+          this.renderProfileModal('Need more coins! Earn coins by clearing nights.');
+          return;
+        }
+        audioEngine.playPowerUp('racket');
+        nativeBridge.haptic('clear');
+        this.renderProfileModal(result.action === 'bought' ? 'New blaster unlocked & equipped!' : 'Blaster equipped!');
+      });
+    });
+
+    this.root.querySelectorAll('.title-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const titleId = (btn as HTMLElement).dataset.title;
+        if (!titleId) return;
+        storage.updateProfile({ titleId });
+        audioEngine.playUiClick();
+        nativeBridge.haptic('ui');
+        this.renderProfileModal('Title equipped!');
+      });
+    });
+
+    this.root.querySelector('#profile-share-btn')?.addEventListener('click', async () => {
+      audioEngine.playUiClick();
+      const s = storage.getData();
+      const shareText = `${s.avatar} ${s.nickname} ("${storage.getActiveTitleLabel()}") — Blasted ${s.totalSwatted} mosquitoes, Best Score ${s.highScore.toLocaleString()}, ${storage.getTotalStars()}⭐ in Machchhar: Raat ka Daaku!`;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({ title: 'Machchhar Rank', text: shareText });
+          this.renderProfileModal('Rank shared!');
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareText);
+          this.renderProfileModal('Rank copied to clipboard!');
+          return;
+        }
+      } catch {
+        // Fallback note below when share dialog dismissed or unsupported
+      }
+      this.renderProfileModal(shareText);
+    });
+
+    this.root.querySelector('#profile-back-btn')?.addEventListener('click', () => {
       audioEngine.playUiClick();
       this.renderMenu();
     });
@@ -760,7 +951,7 @@ export class UIController {
             <span>Night ${id} ${badge}</span>
             <span>${cfg.targetKills} 🦟</span>
           </div>
-          <div class="level-tile-sub">${cfg.name.replace(/^Night \d+:\s*/, '')} · ${theme.label}</div>
+          <div class="level-tile-sub">${this.escapeHtml(cfg.name.replace(/^Night \d+:\s*/, ''))} · ${theme.label} · ${this.escapeHtml(cfg.twistLabel)}</div>
           <div class="level-tile-stars">${starsHtml}</div>
         </button>
       `;

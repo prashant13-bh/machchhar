@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { PLAYER_TITLES, getBlasterSkin, type BlasterSkinId } from '../config/profile';
 import {
   computeCampaignCoins,
   computeDailyReward,
@@ -54,6 +55,12 @@ export interface SaveData {
   theme: 'light' | 'dark';
   dailyStreak: number;
   lastDailyClaimDate: string;
+  nickname: string;
+  avatar: string;
+  titleId: string;
+  unlockedSkins: BlasterSkinId[];
+  equippedSkin: BlasterSkinId;
+  clutchSaves: number;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
@@ -77,6 +84,12 @@ const DEFAULT_SAVE: SaveData = {
   theme: 'dark',
   dailyStreak: 0,
   lastDailyClaimDate: '',
+  nickname: 'Uncle Guard',
+  avatar: '🧔🏻',
+  titleId: 'rookie',
+  unlockedSkins: ['classic'],
+  equippedSkin: 'classic',
+  clutchSaves: 0,
 };
 
 export class StorageService {
@@ -126,6 +139,10 @@ export class StorageService {
         starsByLevel: { ...(parsed.starsByLevel ?? {}) },
         failsByLevel: { ...(parsed.failsByLevel ?? {}) },
         achievements: Array.isArray(parsed.achievements) ? [...parsed.achievements] : [],
+        unlockedSkins:
+          Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length > 0
+            ? [...parsed.unlockedSkins]
+            : ['classic'],
       };
     } catch {
       return {
@@ -253,6 +270,66 @@ export class StorageService {
     if (kind === 'singer') this.data.singersSilenced += 1;
     if (kind === 'boss') this.data.bossesDefeated += 1;
     this.save();
+  }
+
+  recordClutchSave(): void {
+    this.data.clutchSaves += 1;
+    this.save();
+  }
+
+  getProfileStats(): {
+    totalSwatted: number;
+    singersSilenced: number;
+    clutchSaves: number;
+    bossesDefeated: number;
+    stars: number;
+  } {
+    return {
+      totalSwatted: this.data.totalSwatted,
+      singersSilenced: this.data.singersSilenced,
+      clutchSaves: this.data.clutchSaves,
+      bossesDefeated: this.data.bossesDefeated,
+      stars: this.getTotalStars(),
+    };
+  }
+
+  getActiveTitleLabel(): string {
+    const stats = this.getProfileStats();
+    const chosen = PLAYER_TITLES.find((t) => t.id === this.data.titleId && t.isUnlocked(stats));
+    return (chosen ?? PLAYER_TITLES[0]).label;
+  }
+
+  updateProfile(patch: { nickname?: string; avatar?: string; titleId?: string }): void {
+    if (typeof patch.nickname === 'string') {
+      const clean = patch.nickname.trim().slice(0, 16);
+      if (clean.length > 0) this.data.nickname = clean;
+    }
+    if (typeof patch.avatar === 'string' && patch.avatar.length > 0) {
+      this.data.avatar = patch.avatar;
+    }
+    if (typeof patch.titleId === 'string') {
+      const stats = this.getProfileStats();
+      const found = PLAYER_TITLES.find((t) => t.id === patch.titleId && t.isUnlocked(stats));
+      if (found) this.data.titleId = found.id;
+    }
+    this.save();
+  }
+
+  buyOrEquipSkin(skinId: BlasterSkinId): { ok: boolean; action: 'equipped' | 'bought' | 'insufficient' } {
+    if (this.data.unlockedSkins.includes(skinId)) {
+      this.data.equippedSkin = skinId;
+      this.save();
+      return { ok: true, action: 'equipped' };
+    }
+    const skin = getBlasterSkin(skinId);
+    if (this.data.coins < skin.cost) {
+      return { ok: false, action: 'insufficient' };
+    }
+    this.data.coins -= skin.cost;
+    this.data.unlockedSkins.push(skinId);
+    this.data.equippedSkin = skinId;
+    this.save();
+    return { ok: true, action: 'bought' };
   }
 
   unlockAchievement(id: string): AchievementDef | null {

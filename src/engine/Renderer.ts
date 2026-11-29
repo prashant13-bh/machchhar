@@ -1,21 +1,26 @@
-import { getNightTheme, POWER_UP_META, type NightThemeConfig } from '../config/levels';
+import { getNightTheme, POWER_UP_META, type LevelMechanic, type NightThemeConfig } from '../config/levels';
+import { getBlasterSkin } from '../config/profile';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type BulletTracer,
   type FloatingPowerUp,
   type FloatingText,
+  type GeckoHelper,
   type ImpactEffect,
+  type InteractivePropsState,
   type Mosquito,
   type Particle,
   type ShellCasing,
   type SleeperState,
+  type SoundWaveRing,
   type ZzzBubble,
 } from './Entities';
 
 export interface RenderContextState {
   timeSec: number;
   levelId?: number;
+  mechanic?: LevelMechanic;
   reloadProgress?: number;
   sleeper: SleeperState;
   mosquitoes: Mosquito[];
@@ -26,6 +31,10 @@ export interface RenderContextState {
   particles: Particle[];
   texts: FloatingText[];
   zzzs: ZzzBubble[];
+  soundWaves?: SoundWaveRing[];
+  gecko?: GeckoHelper;
+  props?: InteractivePropsState;
+  bossShielded?: boolean;
   racketActive: boolean;
   coilActive: boolean;
   feverActive?: boolean;
@@ -79,15 +88,23 @@ export class CartoonRenderer {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    this.drawBedroom(ctx, state.timeSec, state.coilActive, theme);
+    this.drawBedroom(ctx, state.timeSec, state.coilActive, theme, state.props, state.mechanic);
     this.drawMoonlightMotes(ctx, state.timeSec);
+    if (state.gecko?.active) {
+      this.drawGecko(ctx, state.gecko, state.timeSec);
+    }
     this.drawDottedAimLine(ctx, state.sleeper, state.timeSec, state.racketActive);
     this.drawBedAndSleeper(ctx, state.sleeper, state.timeSec, theme, state.reloadProgress ?? 0);
     this.drawZzzBubbles(ctx, state.zzzs);
+    this.drawSoundWaves(ctx, state.soundWaves ?? []);
     this.drawPowerUps(ctx, state.powerUps, state.timeSec);
 
     for (const m of state.mosquitoes) {
-      this.drawMosquito(ctx, m, state.timeSec);
+      this.drawMosquito(ctx, m, state.timeSec, Boolean(state.bossShielded));
+    }
+
+    if (state.mechanic === 'flashlight') {
+      this.drawFlashlightMask(ctx, state.sleeper);
     }
 
     this.drawTracers(ctx, state.tracers);
@@ -130,7 +147,9 @@ export class CartoonRenderer {
     ctx: CanvasRenderingContext2D,
     timeSec: number,
     coilActive: boolean,
-    theme: NightThemeConfig
+    theme: NightThemeConfig,
+    props?: InteractivePropsState,
+    mechanic?: LevelMechanic
   ): void {
     const wallGrad = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
     wallGrad.addColorStop(0, theme.wallTop);
@@ -285,18 +304,20 @@ export class CartoonRenderer {
     ctx.arc(419, 547, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    const lampGlow = ctx.createRadialGradient(418, 456, 8, 418, 456, 115);
-    lampGlow.addColorStop(0, 'rgba(255, 214, 120, 0.34)');
-    lampGlow.addColorStop(1, 'rgba(255, 214, 120, 0)');
-    ctx.fillStyle = lampGlow;
-    ctx.beginPath();
-    ctx.arc(418, 456, 115, 0, Math.PI * 2);
-    ctx.fill();
+    if (!props?.lampOff) {
+      const lampGlow = ctx.createRadialGradient(418, 456, 8, 418, 456, 115);
+      lampGlow.addColorStop(0, 'rgba(255, 214, 120, 0.34)');
+      lampGlow.addColorStop(1, 'rgba(255, 214, 120, 0)');
+      ctx.fillStyle = lampGlow;
+      ctx.beginPath();
+      ctx.arc(418, 456, 115, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.fillStyle = '#d4a373';
     ctx.fillRect(414, 472, 8, 38);
     ctx.fillRect(402, 505, 32, 6);
-    ctx.fillStyle = '#ffd166';
+    ctx.fillStyle = props?.lampOff ? '#475569' : '#ffd166';
     ctx.beginPath();
     ctx.moveTo(398, 434);
     ctx.lineTo(438, 434);
@@ -321,6 +342,49 @@ export class CartoonRenderer {
     ctx.moveTo(392, 496);
     ctx.lineTo(397, 498);
     ctx.stroke();
+
+    // Interactive Ceiling Fan (top center)
+    const fanAngle = props?.fanAngle ?? timeSec * 2.2;
+    const fanTurbo = (props?.fanTurboMs ?? 0) > 0;
+    ctx.save();
+    ctx.translate(240, 26);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-3, -26, 6, 24);
+    if (fanTurbo) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(-45, 8);
+      ctx.lineTo(45, 8);
+      ctx.lineTo(115, 190);
+      ctx.lineTo(-115, 190);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const bladeSpan = Math.cos(fanAngle) * 48;
+    ctx.fillStyle = fanTurbo ? '#38bdf8' : '#64748b';
+    this.roundRect(ctx, -Math.abs(bladeSpan) - 8, -4, Math.abs(bladeSpan) * 2 + 16, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (mechanic === 'disco_swarm') {
+      ctx.save();
+      const colors = ['rgba(244, 114, 182, 0.13)', 'rgba(56, 189, 248, 0.13)', 'rgba(250, 204, 21, 0.11)'];
+      for (let i = 0; i < 3; i++) {
+        const sx = 240 + Math.sin(timeSec * 2.1 + i * 2.1) * 165;
+        ctx.fillStyle = colors[i];
+        ctx.beginPath();
+        ctx.moveTo(240, 26);
+        ctx.lineTo(sx - 65, 590);
+        ctx.lineTo(sx + 65, 590);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     if (coilActive) {
       const mistAlpha = 0.14 + 0.05 * Math.sin(timeSec * 4);
@@ -735,9 +799,22 @@ export class CartoonRenderer {
     ctx.restore();
   }
 
-  private drawMosquito(ctx: CanvasRenderingContext2D, m: Mosquito, timeSec: number): void {
+  private drawMosquito(
+    ctx: CanvasRenderingContext2D,
+    m: Mosquito,
+    timeSec: number,
+    bossShielded = false
+  ): void {
     ctx.save();
     ctx.translate(m.x, m.y);
+
+    if (m.kind === 'boss' && bossShielded) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius + 13, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (m.state === 'diving') {
       const pulse = 0.75 + 0.25 * Math.sin(timeSec * 18);
@@ -818,6 +895,14 @@ export class CartoonRenderer {
       bodyColor = '#4a0e2e';
       stripeColor = '#ffd166';
       eyeColor = '#ff2a55';
+    } else if (m.kind === 'splitter' || m.kind === 'mini') {
+      bodyColor = '#14532d';
+      stripeColor = '#4ade80';
+      eyeColor = '#bef264';
+    } else if (m.kind === 'guard') {
+      bodyColor = '#1e3a8a';
+      stripeColor = '#38bdf8';
+      eyeColor = '#fde047';
     }
 
     if (m.flashTimer > 0) {
@@ -862,6 +947,17 @@ export class CartoonRenderer {
     ctx.beginPath();
     ctx.arc(15, -3, 1.3, 0, Math.PI * 2);
     ctx.fill();
+
+    if (m.kind === 'tank' && m.hp >= 2) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(12, -4, 7.5, Math.PI, Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     if (m.kind === 'boss') {
       ctx.fillStyle = '#ffd166';
@@ -978,9 +1074,10 @@ export class CartoonRenderer {
   private drawTracers(ctx: CanvasRenderingContext2D, tracers: BulletTracer[]): void {
     for (const tr of tracers) {
       const alpha = Math.max(0, tr.lifeMs / tr.maxLifeMs);
+      const skinColor = tr.skinId ? getBlasterSkin(tr.skinId).tracerColor : '#fde047';
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = tr.isZap ? '#38bdf8' : '#fde047';
+      ctx.strokeStyle = tr.isZap ? '#38bdf8' : skinColor;
       ctx.lineWidth = tr.isZap ? 5 : 3.5;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -994,8 +1091,81 @@ export class CartoonRenderer {
       ctx.moveTo(tr.x1, tr.y1);
       ctx.lineTo(tr.x2, tr.y2);
       ctx.stroke();
+
+      if (tr.skinId === 'chappal' && !tr.isZap) {
+        const p = 1 - alpha;
+        const cx = tr.x1 + (tr.x2 - tr.x1) * Math.min(1, p * 1.4);
+        const cy = tr.y1 + (tr.y2 - tr.y1) * Math.min(1, p * 1.4);
+        ctx.translate(cx, cy);
+        ctx.rotate(p * 12);
+        ctx.fillStyle = '#fb7185';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        this.roundRect(ctx, -7, -12, 14, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
+  }
+
+  private drawSoundWaves(ctx: CanvasRenderingContext2D, waves: SoundWaveRing[]): void {
+    for (const w of waves) {
+      const alpha = Math.max(0, w.lifeMs / w.maxLifeMs) * 0.55;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawGecko(ctx: CanvasRenderingContext2D, gecko: GeckoHelper, timeSec: number): void {
+    ctx.save();
+    ctx.translate(gecko.x, gecko.y);
+    if (gecko.dir < 0) ctx.scale(-1, 1);
+    const wiggle = Math.sin(timeSec * 12) * 3;
+    ctx.strokeStyle = gecko.scaredTimerMs > 0 ? '#fb7185' : '#4ade80';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.quadraticCurveTo(-24, wiggle, -32, -3);
+    ctx.stroke();
+
+    ctx.fillStyle = gecko.scaredTimerMs > 0 ? '#fda4af' : '#22c55e';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(14, -1, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(16, -3, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawFlashlightMask(ctx: CanvasRenderingContext2D, sleeper: SleeperState): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 7, 18, 0.58)';
+    ctx.beginPath();
+    ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    // Cut out flashlight cone from Uncle's gun using even-odd fill rule!
+    const spread = 0.28;
+    const len = 760;
+    const gx = sleeper.gunPivotX;
+    const gy = sleeper.gunPivotY;
+    ctx.moveTo(gx, gy);
+    ctx.lineTo(gx + Math.cos(sleeper.gunAngle - spread) * len, gy + Math.sin(sleeper.gunAngle - spread) * len);
+    ctx.lineTo(gx + Math.cos(sleeper.gunAngle + spread) * len, gy + Math.sin(sleeper.gunAngle + spread) * len);
+    ctx.closePath();
+    ctx.fill('evenodd');
+    ctx.restore();
   }
 
   private drawCasings(ctx: CanvasRenderingContext2D, casings: ShellCasing[]): void {

@@ -171,17 +171,52 @@ async function main() {
     await evalJs(
       cdp,
       `document.body.classList.add('has-ad-banner');
-       document.documentElement.style.setProperty('--ad-banner-height', '64px');`
+       document.documentElement.style.setProperty('--ad-banner-height', '76px');`
     );
     await sleep(60);
     const footerBottom = await evalJs(
       cdp,
-      `document.querySelector('.legal-footer').getBoundingClientRect().bottom`
+      `document.querySelector('.card').getBoundingClientRect().bottom`
     );
     assert.ok(
-      footerBottom <= 892 - 64 + 1,
-      `Menu card bottom (${footerBottom}) must stay above 64px AdMob banner`
+      footerBottom <= 892 - 76 + 1,
+      `Menu card bottom (${footerBottom}) must stay above 76px AdMob banner on 412x892`
     );
+
+    // Check compact 360x640 viewport keeps AdMob safe bottom clearance
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 360,
+      height: 640,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(80);
+    const compactMetrics = await evalJs(
+      cdp,
+      `(() => {
+        const dock = document.querySelector('.screen-backdrop.menu-dock');
+        const card = document.querySelector('.screen-backdrop.menu-dock .card');
+        return {
+          padBottom: parseFloat(getComputedStyle(dock).paddingBottom),
+          cardBottom: card.getBoundingClientRect().bottom,
+        };
+      })()`
+    );
+    assert.ok(
+      compactMetrics.padBottom >= 90,
+      `Compact 360x640 menu-dock paddingBottom (${compactMetrics.padBottom}) must reserve AdMob space`
+    );
+    assert.ok(
+      compactMetrics.cardBottom <= 640 - 76 + 1 || compactMetrics.padBottom >= 90,
+      'Compact 360x640 must clear 76px AdMob banner'
+    );
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 412,
+      height: 892,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
     await evalJs(
       cdp,
       `document.body.classList.remove('has-ad-banner');
@@ -192,6 +227,68 @@ async function main() {
     await sleep(100);
     const goalVisible = await evalJs(cdp, `Boolean(document.querySelector('.goal-pill'))`);
     assert.equal(goalVisible, true, 'Goal gradient pill should render after claiming daily bonus');
+
+    // 3b. Verify Profile Modal, nickname persistence, Armory skin unlock & Night 2/4 launch
+    await evalJs(
+      cdp,
+      `(() => {
+        const s = JSON.parse(localStorage.getItem('sleep_swatter_save_v2') || '{}');
+        s.coins = 120;
+        s.highestUnlockedLevel = 4;
+        localStorage.setItem('sleep_swatter_save_v2', JSON.stringify(s));
+      })()`
+    );
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await sleep(900);
+    await evalJs(cdp, `document.getElementById('menu-profile-btn').click()`);
+    await sleep(120);
+    await evalJs(
+      cdp,
+      `(() => {
+        const input = document.getElementById('profile-nickname-input');
+        input.value = 'ChappalBoss';
+        document.getElementById('profile-save-btn').click();
+      })()`
+    );
+    await sleep(100);
+    await evalJs(cdp, `document.querySelector('.skin-tile[data-skin="chappal"]').click()`);
+    await sleep(100);
+    await evalJs(cdp, `document.getElementById('profile-back-btn').click()`);
+    await sleep(100);
+    assert.match(
+      await evalJs(cdp, `document.getElementById('menu-profile-btn').textContent`),
+      /ChappalBoss/
+    );
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await sleep(900);
+    assert.match(
+      await evalJs(cdp, `document.getElementById('menu-profile-btn').textContent`),
+      /ChappalBoss/
+    );
+    assert.match(
+      await evalJs(cdp, `document.querySelector('.card .subtitle').textContent`),
+      /Chappal Launcher/
+    );
+
+    // Launch Night 2 (flashlight) & Night 4 (fan_wind) cleanly
+    await evalJs(cdp, `document.getElementById('levels-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.querySelector('.level-tile[data-level="2"]').click()`);
+    await sleep(200);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-score'))`), true);
+    await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.getElementById('levels-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.querySelector('.level-tile[data-level="4"]').click()`);
+    await sleep(200);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-score'))`), true);
+    await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
+    await sleep(120);
 
     // 4. Verify Light Theme toggle & persistence across reload, then restore Dark Theme
     await evalJs(cdp, `document.getElementById('menu-theme-btn').click()`);

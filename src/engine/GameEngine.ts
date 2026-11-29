@@ -6,6 +6,7 @@ import {
   type MosquitoKind,
   type PowerUpKind,
 } from '../config/levels';
+import { getBlasterSkin } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
 import { storage, type AchievementDef, type DdaModifiers } from '../services/Storage';
@@ -15,12 +16,15 @@ import {
   type BulletTracer,
   type FloatingPowerUp,
   type FloatingText,
+  type GeckoHelper,
   type HudSnapshot,
   type ImpactEffect,
+  type InteractivePropsState,
   type Mosquito,
   type Particle,
   type ShellCasing,
   type SleeperState,
+  type SoundWaveRing,
   type ZzzBubble,
 } from './Entities';
 import {
@@ -105,6 +109,8 @@ export class GameEngine {
   private spawnTimerMs = 0;
   private midWaveTriggered = false;
   private bossSpawned = false;
+  private emperorPhase2Triggered = false;
+  private emperorPhase3Triggered = false;
   private zzzTimerMs = 0;
 
   private racketMs = 0;
@@ -120,6 +126,22 @@ export class GameEngine {
   private particles: Particle[] = [];
   private texts: FloatingText[] = [];
   private zzzs: ZzzBubble[] = [];
+  private soundWaves: SoundWaveRing[] = [];
+  private gecko: GeckoHelper = {
+    active: false,
+    x: 80,
+    y: 265,
+    dir: 1,
+    speed: 54,
+    snackCooldownMs: 3200,
+    scaredTimerMs: 0,
+  };
+  private props: InteractivePropsState = {
+    fanAngle: 0,
+    fanTurboMs: 0,
+    alarmCooldownMs: 0,
+    lampOff: false,
+  };
 
   private sleeper: SleeperState = {
     hearts: 4,
@@ -184,7 +206,7 @@ export class GameEngine {
         ? '🔥 HARD: '
         : '🌙 ';
     this.addFloatingText(WORLD_WIDTH / 2, 195, `${prefix}${this.level.name.toUpperCase()}`, '#ffd166', 1.15);
-    this.addFloatingText(WORLD_WIDTH / 2, 228, `${theme.label} · ${this.level.targetKills} Targets`, '#38bdf8', 0.92);
+    this.addFloatingText(WORLD_WIDTH / 2, 228, `${theme.label} · ${this.level.twistLabel}`, '#38bdf8', 0.86);
     if (this.dda.statusLabel === 'Spicy!') {
       this.addFloatingText(WORLD_WIDTH / 2, 258, '🌶️ WIN STREAK! EXTRA CHALLENGE!', '#fb7185', 0.95);
     } else if (this.dda.statusLabel === 'Mercy') {
@@ -282,6 +304,8 @@ export class GameEngine {
     this.spawnTimerMs = 220;
     this.midWaveTriggered = false;
     this.bossSpawned = false;
+    this.emperorPhase2Triggered = false;
+    this.emperorPhase3Triggered = false;
     this.racketMs = options?.starterPowerUp === 'racket' ? POWER_UP_META.racket.durationMs : 0;
     this.coilMs = options?.starterPowerUp === 'coil' ? POWER_UP_META.coil.durationMs : 0;
     this.screenFlashMs = 0;
@@ -294,6 +318,17 @@ export class GameEngine {
     this.particles = [];
     this.texts = [];
     this.zzzs = [];
+    this.soundWaves = [];
+    this.props = { fanAngle: 0, fanTurboMs: 0, alarmCooldownMs: 0, lampOff: false };
+    this.gecko = {
+      active: this.level.mechanic === 'gecko',
+      x: 80,
+      y: 265,
+      dir: 1,
+      speed: 54,
+      snackCooldownMs: 3200,
+      scaredTimerMs: 0,
+    };
 
     const maxH = this.level.maxHearts + (options?.extraHeart ? 1 : 0);
     this.sleeper.maxHearts = maxH;
@@ -587,6 +622,7 @@ export class GameEngine {
       lifeMs: 750,
     });
 
+    const skinId = storage.getData().equippedSkin;
     // 1. Check floating power-ups along the full aim ray OR near tap/cursor
     for (let i = this.powerUps.length - 1; i >= 0; i--) {
       const p = this.powerUps[i];
@@ -601,6 +637,7 @@ export class GameEngine {
           lifeMs: 130,
           maxLifeMs: 130,
           isZap,
+          skinId,
         });
         audioEngine.playGunshot(true, this.combo, isZap);
         this.collectPowerUp(i);
@@ -642,8 +679,10 @@ export class GameEngine {
         lifeMs: 130,
         maxLifeMs: 130,
         isZap,
+        skinId,
       });
 
+      const bossProtected = this.mosquitoes.some((g) => g.kind === 'guard');
       let killedAny = false;
       let killedBoss = false;
       let killedSinger = false;
@@ -651,6 +690,12 @@ export class GameEngine {
       for (const idx of hitIndices) {
         const m = this.mosquitoes[idx];
         if (!m) continue;
+        if (m.kind === 'boss' && bossProtected) {
+          m.flashTimer = 90;
+          audioEngine.playArmorBonk();
+          this.addFloatingText(m.x, m.y - 34, '🛡️ CLEAR GUARDS FIRST!', '#38bdf8', 0.95);
+          continue;
+        }
         m.hp -= isZap ? 2 : 1;
         m.flashTimer = 110;
         if (m.hp <= 0) {
@@ -662,6 +707,9 @@ export class GameEngine {
           survivedArmor = true;
           m.state = 'stunned';
           m.stateTimer = 650;
+          if (m.kind === 'boss' && this.level.mechanic === 'emperor_boss') {
+            this.handleEmperorBossPhase(m);
+          }
           audioEngine.playArmorBonk();
           this.impacts.push({
             x: m.x,
@@ -669,7 +717,7 @@ export class GameEngine {
             radius: 36,
             lifeMs: 260,
             maxLifeMs: 260,
-            label: 'BONK!',
+            label: m.kind === 'tank' ? '🪖 TONK!' : 'BONK!',
             color: '#fb923c',
             isZap,
           });
@@ -694,6 +742,24 @@ export class GameEngine {
       return;
     }
 
+    // 2b. Check friendly Chhipkali (Wall Gecko) slapstick hit on Night 6
+    if (this.gecko.active && Math.hypot(cursorX - this.gecko.x, cursorY - this.gecko.y) <= 28) {
+      this.combo = 0;
+      this.gecko.scaredTimerMs = 1500;
+      this.tracers.push({ x1: muzzleX, y1: muzzleY, x2: this.gecko.x, y2: this.gecko.y, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
+      audioEngine.playMissVoice(true);
+      this.sleeper.speechBubble = { text: 'Chhipkali ko kyun maara?!', lifeMs: 1400 };
+      this.addFloatingText(this.gecko.x, this.gecko.y - 24, '🦎 OUCH! FRIENDLY!', '#fb7185', 1.05);
+      this.emitHud();
+      return;
+    }
+
+    // 2c. Interactive Bedroom Props (Fan / Alarm Clock / Lamp Easter Eggs)
+    if (this.tryTriggerInteractiveProp(cursorX, cursorY, muzzleX, muzzleY, roomEnd.x, roomEnd.y, isZap, skinId)) {
+      this.emitHud();
+      return;
+    }
+
     // 3. Missed shot
     this.combo = 0;
     this.tracers.push({
@@ -704,6 +770,7 @@ export class GameEngine {
       lifeMs: 110,
       maxLifeMs: 110,
       isZap,
+      skinId,
     });
     audioEngine.playGunshot(false, 0, isZap);
     const missBubble = audioEngine.playMissVoice(this.level.id >= 3);
@@ -765,7 +832,8 @@ export class GameEngine {
     const earned = m.points * comboMult * this.scoreMultiplier + (clutch ? CLUTCH_SAVE_BONUS : 0);
     this.score += earned;
 
-    const labels = ['BANG!', 'DHISHOOM!', 'HEADSHOT!', 'BOOM!'];
+    const skin = getBlasterSkin(storage.getData().equippedSkin);
+    const labels = skin.impactLabels;
     const label = clutch
       ? 'CLUTCH SAVE!'
       : isZap
@@ -773,6 +841,15 @@ export class GameEngine {
         : m.kind === 'singer'
           ? 'MIC DROP!'
           : labels[this.kills % labels.length];
+
+    if (clutch) {
+      storage.recordClutchSave();
+    }
+
+    if (m.kind === 'splitter' && !isZap) {
+      this.spawnMiniSplitters(m.x, m.y);
+      this.addFloatingText(m.x, m.y + 18, '🦠 SPLIT!', '#4ade80', 0.95);
+    }
 
     this.impacts.push({
       x: m.x,
@@ -990,6 +1067,7 @@ export class GameEngine {
     const transform = this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, {
       timeSec: this.elapsedSec,
       levelId: activeLevelId,
+      mechanic: this.level.mechanic,
       reloadProgress: this.reloadMs > 0 ? 1 - this.reloadMs / RELOAD_DURATION_MS : 0,
       sleeper: this.sleeper,
       mosquitoes: this.mosquitoes,
@@ -1000,6 +1078,10 @@ export class GameEngine {
       particles: this.particles,
       texts: this.texts,
       zzzs: this.zzzs,
+      soundWaves: this.soundWaves,
+      gecko: this.gecko,
+      props: this.props,
+      bossShielded: this.mosquitoes.some((g) => g.kind === 'guard'),
       racketActive: this.racketMs > 0,
       coilActive: this.coilMs > 0,
       feverActive: this.phase === 'playing' && isFeverCombo(this.combo),
@@ -1097,6 +1179,12 @@ export class GameEngine {
       this.texts[i].lifeMs -= dtMs;
       if (this.texts[i].lifeMs <= 0) this.texts.splice(i, 1);
     }
+    for (let i = this.soundWaves.length - 1; i >= 0; i--) {
+      const w = this.soundWaves[i];
+      w.lifeMs -= dtMs;
+      w.radius += (w.maxRadius / w.maxLifeMs) * dtMs;
+      if (w.lifeMs <= 0) this.soundWaves.splice(i, 1);
+    }
   }
 
   private updateGameplay(dtMs: number, dtSec: number): void {
@@ -1133,9 +1221,58 @@ export class GameEngine {
       this.kills >= Math.floor(this.level.targetKills * 0.65)
     ) {
       this.bossSpawned = true;
-      this.spawnMosquito('boss');
+      const boss = this.spawnMosquito('boss');
+      if (this.level.mechanic === 'boss_guard' || this.level.mechanic === 'emperor_boss') {
+        this.spawnBossGuards(boss.id, 2);
+      }
       audioEngine.playMeme('memeYehKyaHai', true);
-      this.addFloatingText(WORLD_WIDTH / 2, 180, '👑 KING MOSQUITO!', '#ffd166', 1.35);
+      this.addFloatingText(
+        WORLD_WIDTH / 2,
+        180,
+        this.level.mechanic === 'emperor_boss' ? '👑 EMPEROR DRACULA!' : '👑 KING MOSQUITO!',
+        '#ffd166',
+        1.35
+      );
+    }
+
+    // Update Interactive Props (Fan Turbo & Alarm Cooldown)
+    if (this.props.fanTurboMs > 0) this.props.fanTurboMs = Math.max(0, this.props.fanTurboMs - dtMs);
+    if (this.props.alarmCooldownMs > 0) {
+      this.props.alarmCooldownMs = Math.max(0, this.props.alarmCooldownMs - dtMs);
+    }
+    this.props.fanAngle += dtSec * (this.props.fanTurboMs > 0 ? 18 : 2.2);
+
+    // Update Friendly Chhipkali (Wall Gecko) helper
+    if (this.gecko.active) {
+      if (this.gecko.scaredTimerMs > 0) {
+        this.gecko.scaredTimerMs = Math.max(0, this.gecko.scaredTimerMs - dtMs);
+      } else {
+        this.gecko.x += this.gecko.dir * this.gecko.speed * dtSec;
+        if (this.gecko.x > WORLD_WIDTH - 52) {
+          this.gecko.x = WORLD_WIDTH - 52;
+          this.gecko.dir = -1;
+        } else if (this.gecko.x < 52) {
+          this.gecko.x = 52;
+          this.gecko.dir = 1;
+        }
+        this.gecko.y = 265 + Math.sin(this.elapsedSec * 1.4) * 18;
+        this.gecko.snackCooldownMs -= dtMs;
+        if (this.gecko.snackCooldownMs <= 0) {
+          const preyIdx = this.mosquitoes.findIndex(
+            (m) => m.kind !== 'boss' && Math.hypot(m.x - this.gecko.x, m.y - this.gecko.y) <= 82
+          );
+          if (preyIdx >= 0) {
+            const prey = this.mosquitoes[preyIdx];
+            this.mosquitoes.splice(preyIdx, 1);
+            this.kills += 1;
+            this.score += 75;
+            this.gecko.snackCooldownMs = 3600;
+            this.addFloatingText(this.gecko.x, this.gecko.y - 20, '🦎 CHHIPKALI SNACK! +75', '#4ade80', 1.0);
+            this.spawnSplatParticles(prey.x, prey.y, '#4ade80', 8);
+            this.checkLevelCompletion();
+          }
+        }
+      }
     }
 
     this.spawnTimerMs -= dtMs;
@@ -1163,6 +1300,29 @@ export class GameEngine {
       }
 
       if (m.kind === 'ninja' || m.kind === 'boss') hasFastOrBoss = true;
+
+      if (this.props.fanTurboMs > 0 && m.kind !== 'boss' && m.kind !== 'guard') {
+        m.y = Math.max(70, m.y - 78 * dtSec);
+        if (m.state === 'diving' && m.y < 360) m.state = 'flying';
+      }
+
+      if (m.kind === 'singer' && (this.level.mechanic === 'soundwave' || this.level.mechanic === 'disco_swarm')) {
+        m.soundWaveTimerMs = (m.soundWaveTimerMs ?? 2000) - dtMs;
+        if (m.soundWaveTimerMs <= 0) {
+          m.soundWaveTimerMs = 2400;
+          this.soundWaves.push({ x: m.x, y: m.y, radius: 18, maxRadius: 150, lifeMs: 900, maxLifeMs: 900 });
+        }
+      }
+
+      if (m.kind === 'guard' && m.orbitParentId) {
+        const parent = this.mosquitoes.find((b) => b.id === m.orbitParentId);
+        if (parent) {
+          m.orbitAngle = (m.orbitAngle ?? 0) + dtSec * 2.5;
+          m.x = parent.x + Math.cos(m.orbitAngle) * 68;
+          m.y = parent.y + Math.sin(m.orbitAngle) * 54;
+          continue;
+        }
+      }
 
       if (m.state === 'stunned') {
         m.stateTimer -= dtMs;
@@ -1274,15 +1434,91 @@ export class GameEngine {
 
   private pickMosquitoKind(): MosquitoKind {
     const w = this.level.weights;
-    const total = w.normal + w.ninja + w.tank + w.singer;
+    const sp = w.splitter ?? 0;
+    const total = w.normal + w.ninja + w.tank + w.singer + sp;
     const roll = Math.random() * total;
     if (roll < w.normal) return 'normal';
     if (roll < w.normal + w.ninja) return 'ninja';
     if (roll < w.normal + w.ninja + w.tank) return 'tank';
-    return 'singer';
+    if (roll < w.normal + w.ninja + w.tank + w.singer) return 'singer';
+    return 'splitter';
   }
 
-  private spawnMosquito(kind: MosquitoKind): void {
+  private tryTriggerInteractiveProp(
+    cx: number,
+    cy: number,
+    mx: number,
+    my: number,
+    rx: number,
+    ry: number,
+    isZap: boolean,
+    skinId: ReturnType<typeof storage.getData>['equippedSkin']
+  ): boolean {
+    if (Math.hypot(cx - 240, cy - 26) <= 44 || this.pointHitsCircle(240, 26, 28, mx, my, rx, ry)) {
+      this.props.fanTurboMs = 5000;
+      this.tracers.push({ x1: mx, y1: my, x2: 240, y2: 26, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
+      audioEngine.playPowerUp('coil');
+      this.addFloatingText(240, 74, '🌀 HAWA KHAA! TURBO FAN!', '#38bdf8', 1.1);
+      return true;
+    }
+    if (Math.hypot(cx - 392, cy - 496) <= 34) {
+      this.tracers.push({ x1: mx, y1: my, x2: 392, y2: 496, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
+      if (this.props.alarmCooldownMs <= 0) {
+        this.props.alarmCooldownMs = 10000;
+        for (const m of this.mosquitoes) {
+          if (m.kind !== 'boss') {
+            m.state = 'stunned';
+            m.stateTimer = 1500;
+          }
+        }
+        audioEngine.playPowerUp('racket');
+        this.addFloatingText(350, 455, '⏰ SNOOZE! SWARM STUNNED!', '#ffd166', 1.05);
+      } else {
+        this.addFloatingText(350, 455, '⏰ CLOCK RECHARGING!', '#94a3b8', 0.9);
+      }
+      return true;
+    }
+    if (Math.hypot(cx - 418, cy - 454) <= 32) {
+      this.props.lampOff = !this.props.lampOff;
+      this.tracers.push({ x1: mx, y1: my, x2: 418, y2: 454, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
+      audioEngine.playUiClick();
+      this.addFloatingText(405, 415, this.props.lampOff ? '💡 LAMP OFF!' : '💡 LAMP ON!', '#fde047', 0.95);
+      return true;
+    }
+    return false;
+  }
+
+  private handleEmperorBossPhase(boss: Mosquito): void {
+    if (boss.hp <= 4 && !this.emperorPhase2Triggered) {
+      this.emperorPhase2Triggered = true;
+      boss.x = boss.x < WORLD_WIDTH / 2 ? WORLD_WIDTH - 95 : 95;
+      boss.y = 190;
+      this.spawnBossGuards(boss.id, 1);
+      this.addFloatingText(WORLD_WIDTH / 2, 165, '🦇 DRACULA TELEPORT!', '#f472b6', 1.15);
+    } else if (boss.hp <= 2 && !this.emperorPhase3Triggered) {
+      this.emperorPhase3Triggered = true;
+      boss.speed *= 1.35;
+      this.addFloatingText(WORLD_WIDTH / 2, 165, '🔥 EMPEROR RAGE!', '#ff4d6d', 1.2);
+    }
+  }
+
+  private spawnBossGuards(bossId: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const g = this.spawnMosquito('guard');
+      g.orbitParentId = bossId;
+      g.orbitAngle = i * Math.PI;
+    }
+  }
+
+  private spawnMiniSplitters(x: number, y: number): void {
+    for (const dx of [-24, 24]) {
+      const m = this.spawnMosquito('mini');
+      m.x = Math.max(36, Math.min(WORLD_WIDTH - 36, x + dx));
+      m.y = Math.max(70, y);
+    }
+  }
+
+  private spawnMosquito(kind: MosquitoKind): Mosquito {
     const edge = Math.random();
     let x = 0;
     let y = 0;
@@ -1306,6 +1542,9 @@ export class GameEngine {
       ninja: { radius: 14, hitRadius: 31, hp: 1, speed: 185 * sm, points: 150, wobbleFreq: 9.5 },
       tank: { radius: 24, hitRadius: 38, hp: 2, speed: 92 * sm, points: 250, wobbleFreq: 3.5 },
       singer: { radius: 20, hitRadius: 36, hp: 1, speed: 112 * sm, points: 300, wobbleFreq: 6.5 },
+      splitter: { radius: 21, hitRadius: 36, hp: 1, speed: 108 * sm, points: 220, wobbleFreq: 6 },
+      mini: { radius: 11, hitRadius: 28, hp: 1, speed: 170 * sm, points: 90, wobbleFreq: 10 },
+      guard: { radius: 16, hitRadius: 32, hp: 1, speed: 120 * sm, points: 160, wobbleFreq: 4 },
       boss: { radius: 36, hitRadius: 48, hp: 6, speed: 108 * sm, points: 1000, wobbleFreq: 4.5 },
     };
 
@@ -1317,7 +1556,7 @@ export class GameEngine {
     const songPool = this.level.singerSongs;
     const songIndex =
       kind === 'singer' ? songPool[Math.floor(Math.random() * songPool.length)] : undefined;
-    this.mosquitoes.push({
+    const mosquito: Mosquito = {
       id: this.nextId++,
       kind,
       x,
@@ -1340,7 +1579,9 @@ export class GameEngine {
       targetY: 140 + Math.random() * 260,
       songIndex,
       dodgeCooldownMs: 600,
-    });
+    };
+    this.mosquitoes.push(mosquito);
+    return mosquito;
   }
 
   private spawnPowerUp(x: number, y: number): void {

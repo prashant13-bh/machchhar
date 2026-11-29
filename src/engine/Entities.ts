@@ -1,4 +1,5 @@
 import type { MosquitoKind, PowerUpKind } from '../config/levels';
+import type { BlasterSkinId } from '../config/profile';
 
 export const WORLD_WIDTH = 480;
 export const WORLD_HEIGHT = 800;
@@ -26,6 +27,35 @@ export interface Mosquito {
   targetY: number;
   songIndex?: number;
   dodgeCooldownMs?: number;
+  orbitAngle?: number;
+  orbitParentId?: number;
+  soundWaveTimerMs?: number;
+}
+
+export interface SoundWaveRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  lifeMs: number;
+  maxLifeMs: number;
+}
+
+export interface GeckoHelper {
+  active: boolean;
+  x: number;
+  y: number;
+  dir: 1 | -1;
+  speed: number;
+  snackCooldownMs: number;
+  scaredTimerMs: number;
+}
+
+export interface InteractivePropsState {
+  fanAngle: number;
+  fanTurboMs: number;
+  alarmCooldownMs: number;
+  lampOff: boolean;
 }
 
 export interface FloatingPowerUp {
@@ -59,6 +89,7 @@ export interface BulletTracer {
   lifeMs: number;
   maxLifeMs: number;
   isZap: boolean;
+  skinId?: BlasterSkinId;
 }
 
 export interface ShellCasing {

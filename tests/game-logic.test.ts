@@ -185,6 +185,25 @@ test('Levels: campaign pacing, boss cadence, and endless wave generation', () =>
   assert.equal(getNightTheme(5).fullMoon, true);
   assert.equal(getNightTheme(6).id, 'aurora');
   assert.equal(getNightTheme(10).id, 'dawn');
+
+  // Every campaign night 1..10 has a distinct level mechanic & twist label
+  const expectedMechanics = [
+    'classic',
+    'flashlight',
+    'soundwave',
+    'fan_wind',
+    'boss_guard',
+    'gecko',
+    'splitter',
+    'alarm_clock',
+    'disco_swarm',
+    'emperor_boss',
+  ];
+  const actualMechanics = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, i) => getLevelConfig(i + 1).mechanic);
+  assert.deepEqual(actualMechanics, expectedMechanics);
+  for (let i = 1; i <= TOTAL_CAMPAIGN_LEVELS; i++) {
+    assert.ok(getLevelConfig(i).twistLabel.length > 0, `Night ${i} has twistLabel`);
+  }
 });
 
 test('StorageService: defaults to dark theme, persists toggle, daily streak, and DDA', () => {
@@ -344,5 +363,195 @@ test('GameEngine: clip reload, Zap infinite fire, and pause/resume lifecycle', (
 
   engine.returnToMenu();
   assert.equal(engine.getPhase(), 'menu');
+  engine.destroy();
+});
+
+test('StorageService: Player Profile customization, Armory skins, and unlockable titles', () => {
+  memStorage.clear();
+  const s = new StorageService();
+  assert.equal(s.getData().nickname, 'Uncle Guard');
+  assert.equal(s.getData().equippedSkin, 'classic');
+
+  s.updateProfile({ nickname: '  ChappalKing99  ', avatar: '🩴' });
+  assert.equal(s.getData().nickname, 'ChappalKing99');
+  assert.equal(s.getData().avatar, '🩴');
+
+  // Cannot buy chappal (60 coins) with 0 coins
+  assert.deepEqual(s.buyOrEquipSkin('chappal'), { ok: false, action: 'insufficient' });
+
+  // Grant coins via wins & clutch saves to unlock skin + titles
+  s.recordClutchSave();
+  s.recordClutchSave();
+  s.recordClutchSave();
+  s.recordLevelWin(1, 3000, 3, 28, 95);
+  assert.ok(s.getData().coins >= 60);
+
+  assert.deepEqual(s.buyOrEquipSkin('chappal'), { ok: true, action: 'bought' });
+  assert.equal(s.getData().equippedSkin, 'chappal');
+  assert.deepEqual(s.buyOrEquipSkin('classic'), { ok: true, action: 'equipped' });
+  assert.deepEqual(s.buyOrEquipSkin('chappal'), { ok: true, action: 'equipped' });
+
+  s.updateProfile({ titleId: 'clutch_master' });
+  assert.equal(s.getActiveTitleLabel(), 'Clutch Uncle');
+
+  const reloaded = new StorageService();
+  assert.equal(reloaded.getData().nickname, 'ChappalKing99');
+  assert.equal(reloaded.getData().equippedSkin, 'chappal');
+  assert.equal(reloaded.getActiveTitleLabel(), 'Clutch Uncle');
+});
+
+test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interactive Fan/Clock props', () => {
+  memStorage.clear();
+  const canvas = createMockCanvas();
+  const engine = new GameEngine(canvas, {
+    onPhaseChange: () => {},
+    onHudUpdate: () => {},
+  });
+  const internal = engine as unknown as {
+    mosquitoes: Array<Record<string, unknown>>;
+    props: { fanAngle: number; fanTurboMs: number; alarmCooldownMs: number; lampOff: boolean };
+    gecko: { active: boolean; x: number; y: number; scaredTimerMs: number; snackCooldownMs: number };
+    handlePointerDown: (e: unknown) => void;
+    updateGameplay: (dtMs: number, dtSec: number) => void;
+  };
+
+  // 1. Night 5 Boss Guard blocks Boss damage until Guard dies
+  engine.startCampaignLevel(5);
+  internal.mosquitoes = [
+    {
+      id: 201,
+      kind: 'boss',
+      x: 200,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      radius: 34,
+      hitRadius: 42,
+      hp: 6,
+      maxHp: 6,
+      speed: 35,
+      wingPhase: 0,
+      wobblePhase: 0,
+      wobbleFreq: 2,
+      state: 'flying',
+      stateTimer: 1000,
+      flashTimer: 0,
+      points: 1000,
+      targetX: 210,
+      targetY: 562,
+    },
+    {
+      id: 202,
+      kind: 'guard',
+      x: 260,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      radius: 19,
+      hitRadius: 27,
+      hp: 1,
+      maxHp: 1,
+      speed: 75,
+      wingPhase: 0,
+      wobblePhase: 0,
+      wobbleFreq: 3,
+      state: 'flying',
+      stateTimer: 1000,
+      flashTimer: 0,
+      points: 160,
+      targetX: 200,
+      targetY: 220,
+      orbitParentId: 201,
+      orbitAngle: 0,
+    },
+  ];
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 220 });
+  assert.equal(internal.mosquitoes[0].hp, 6, 'Boss shielded while guard lives');
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 260, clientY: 220 });
+  assert.equal(internal.mosquitoes.length, 1, 'Guard killed');
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 220 });
+  assert.equal(internal.mosquitoes[0].hp, 5, 'Boss vulnerable once guards cleared');
+
+  // 2. Night 7 Splitter divides into 2 mini mosquitoes when shot normally
+  engine.startCampaignLevel(7);
+  internal.mosquitoes = [
+    {
+      id: 301,
+      kind: 'splitter',
+      x: 220,
+      y: 250,
+      vx: 0,
+      vy: 0,
+      radius: 22,
+      hitRadius: 30,
+      hp: 1,
+      maxHp: 1,
+      speed: 50,
+      wingPhase: 0,
+      wobblePhase: 0,
+      wobbleFreq: 2,
+      state: 'flying',
+      stateTimer: 1000,
+      flashTimer: 0,
+      points: 180,
+      targetX: 210,
+      targetY: 562,
+    },
+  ];
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 220, clientY: 250 });
+  assert.equal(internal.mosquitoes.length, 2);
+  assert.equal(internal.mosquitoes[0].kind, 'mini');
+  assert.equal(internal.mosquitoes[1].kind, 'mini');
+
+  // 3. Night 6 Chhipkali helper + interactive Fan & Alarm Clock props
+  engine.startCampaignLevel(6);
+  assert.equal(internal.gecko.active, true);
+  // Tapping Ceiling Fan (240, 26) triggers 5s turbo gust
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 240, clientY: 26 });
+  assert.equal(internal.props.fanTurboMs, 5000);
+
+  // Tapping Alarm Clock (392, 496) stuns mosquitoes
+  internal.mosquitoes = [
+    {
+      id: 401,
+      kind: 'normal',
+      x: 120,
+      y: 200,
+      vx: 0,
+      vy: 0,
+      radius: 17,
+      hitRadius: 27,
+      hp: 1,
+      maxHp: 1,
+      speed: 50,
+      wingPhase: 0,
+      wobblePhase: 0,
+      wobbleFreq: 2,
+      state: 'flying',
+      stateTimer: 1000,
+      flashTimer: 0,
+      points: 100,
+      targetX: 210,
+      targetY: 562,
+    },
+  ];
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 392, clientY: 496 });
+  assert.equal(internal.mosquitoes[0].state, 'stunned');
+
+  // Accidentally shooting Chhipkali scares her instead of game crash
+  const gx = internal.gecko.x;
+  const gy = internal.gecko.y;
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: gx, clientY: gy });
+  assert.ok(internal.gecko.scaredTimerMs > 0);
+
+  // When not scared and snack cooldown ready, Chhipkali eats nearby normal mosquito
+  internal.gecko.scaredTimerMs = 0;
+  internal.gecko.snackCooldownMs = 0;
+  internal.mosquitoes[0].x = internal.gecko.x + 12;
+  internal.mosquitoes[0].y = 265;
+  internal.mosquitoes[0].state = 'flying';
+  internal.updateGameplay(16, 0.016);
+  assert.equal(internal.mosquitoes.length, 0);
+
   engine.destroy();
 });
