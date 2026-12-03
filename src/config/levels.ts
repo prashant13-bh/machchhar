@@ -132,6 +132,7 @@ export interface LevelConfig {
   mechanic: LevelMechanic;
   role: LevelPacingRole;
   targetKills: number;
+  bulletBudget: number;
   spawnIntervalMs: number;
   maxConcurrent: number;
   speedMultiplier: number;
@@ -183,6 +184,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'classic',
     role: 'onboarding',
     targetKills: 8,
+    bulletBudget: 13,
     spawnIntervalMs: 1400,
     maxConcurrent: 3,
     speedMultiplier: 0.88,
@@ -201,6 +203,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'flashlight',
     role: 'onboarding',
     targetKills: 12,
+    bulletBudget: 19,
     spawnIntervalMs: 1240,
     maxConcurrent: 4,
     speedMultiplier: 0.98,
@@ -219,6 +222,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'soundwave',
     role: 'spike',
     targetKills: 15,
+    bulletBudget: 24,
     spawnIntervalMs: 1080,
     maxConcurrent: 5,
     speedMultiplier: 1.08,
@@ -237,6 +241,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'fan_wind',
     role: 'relief',
     targetKills: 16,
+    bulletBudget: 28,
     spawnIntervalMs: 1080,
     maxConcurrent: 5,
     speedMultiplier: 1.08,
@@ -255,6 +260,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'boss_guard',
     role: 'boss',
     targetKills: 18,
+    bulletBudget: 34,
     spawnIntervalMs: 980,
     maxConcurrent: 5,
     speedMultiplier: 1.18,
@@ -273,6 +279,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'gecko',
     role: 'relief',
     targetKills: 20,
+    bulletBudget: 30,
     spawnIntervalMs: 950,
     maxConcurrent: 6,
     speedMultiplier: 1.16,
@@ -291,6 +298,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'splitter',
     role: 'spike',
     targetKills: 24,
+    bulletBudget: 38,
     spawnIntervalMs: 880,
     maxConcurrent: 6,
     speedMultiplier: 1.24,
@@ -309,6 +317,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'alarm_clock',
     role: 'relief',
     targetKills: 25,
+    bulletBudget: 42,
     spawnIntervalMs: 840,
     maxConcurrent: 6,
     speedMultiplier: 1.26,
@@ -327,6 +336,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'disco_swarm',
     role: 'spike',
     targetKills: 28,
+    bulletBudget: 48,
     spawnIntervalMs: 760,
     maxConcurrent: 7,
     speedMultiplier: 1.34,
@@ -345,6 +355,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
     mechanic: 'emperor_boss',
     role: 'boss',
     targetKills: 30,
+    bulletBudget: 54,
     spawnIntervalMs: 720,
     maxConcurrent: 8,
     speedMultiplier: 1.4,
@@ -378,6 +389,7 @@ export function getLevelConfig(levelId: number): LevelConfig {
     mechanic,
     role: isBoss ? 'boss' : isSpike ? 'spike' : 'relief',
     targetKills: 30 + extra * 4,
+    bulletBudget: Math.round((30 + extra * 4) * 1.55) + (isBoss ? 12 : 4),
     spawnIntervalMs: Math.max(460, 720 - extra * 25),
     maxConcurrent: Math.min(11, 8 + Math.floor(extra / 2)),
     speedMultiplier: Math.min(1.85, 1.45 + extra * 0.04),

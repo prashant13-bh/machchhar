@@ -1,11 +1,15 @@
 import { Capacitor } from '@capacitor/core';
+import type { GameLang } from '../config/i18n';
 import { PLAYER_TITLES, getBlasterSkin, type BlasterSkinId } from '../config/profile';
 import {
+  RANK_META,
   computeCampaignCoins,
   computeDailyReward,
   getDateKey,
   getYesterdayDateKey,
+  pickBetterRank,
   resolveDefaultTheme,
+  type RankGrade,
 } from '../engine/GameRules';
 
 export const MAX_STAMINA = 5;
@@ -39,6 +43,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 export interface SaveData {
   highestUnlockedLevel: number;
   starsByLevel: Record<number, number>;
+  ranksByLevel: Record<number, RankGrade>;
   failsByLevel: Record<number, number>;
   highScore: number;
   bestEndlessScore: number;
@@ -61,6 +66,7 @@ export interface SaveData {
   unlockedSkins: BlasterSkinId[];
   equippedSkin: BlasterSkinId;
   clutchSaves: number;
+  lang: GameLang;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
@@ -68,6 +74,7 @@ const STORAGE_KEY = 'sleep_swatter_save_v2';
 const DEFAULT_SAVE: SaveData = {
   highestUnlockedLevel: 1,
   starsByLevel: {},
+  ranksByLevel: {},
   failsByLevel: {},
   highScore: 0,
   bestEndlessScore: 0,
@@ -90,6 +97,7 @@ const DEFAULT_SAVE: SaveData = {
   unlockedSkins: ['classic'],
   equippedSkin: 'classic',
   clutchSaves: 0,
+  lang: 'kn',
 };
 
 export class StorageService {
@@ -127,6 +135,7 @@ export class StorageService {
           ...DEFAULT_SAVE,
           theme: fallbackTheme,
           starsByLevel: {},
+          ranksByLevel: {},
           failsByLevel: {},
           achievements: [],
         };
@@ -136,7 +145,9 @@ export class StorageService {
         ...DEFAULT_SAVE,
         ...parsed,
         theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : fallbackTheme,
+        lang: parsed.lang === 'hi' || parsed.lang === 'kn' ? parsed.lang : 'kn',
         starsByLevel: { ...(parsed.starsByLevel ?? {}) },
+        ranksByLevel: { ...(parsed.ranksByLevel ?? {}) },
         failsByLevel: { ...(parsed.failsByLevel ?? {}) },
         achievements: Array.isArray(parsed.achievements) ? [...parsed.achievements] : [],
         unlockedSkins:
@@ -149,6 +160,7 @@ export class StorageService {
         ...DEFAULT_SAVE,
         theme: fallbackTheme,
         starsByLevel: {},
+        ranksByLevel: {},
         failsByLevel: {},
         achievements: [],
       };
@@ -237,15 +249,23 @@ export class StorageService {
     this.save();
   }
 
-  recordLevelWin(levelId: number, score: number, stars: number, kills: number, accuracy: number): void {
+  recordLevelWin(
+    levelId: number,
+    score: number,
+    stars: number,
+    kills: number,
+    accuracy: number,
+    rank: RankGrade = 'B'
+  ): void {
     const prevStars = this.data.starsByLevel[levelId] ?? 0;
     this.data.starsByLevel[levelId] = Math.max(prevStars, stars);
+    this.data.ranksByLevel[levelId] = pickBetterRank(this.data.ranksByLevel[levelId], rank);
     if (levelId >= this.data.highestUnlockedLevel) {
       this.data.highestUnlockedLevel = levelId + 1;
     }
     this.data.highScore = Math.max(this.data.highScore, score);
     this.data.totalSwatted += kills;
-    this.data.coins += computeCampaignCoins(kills, stars);
+    this.data.coins += computeCampaignCoins(kills, stars, RANK_META[rank].bonusCoins);
     this.data.winStreak += 1;
     this.data.lastAccuracy = accuracy;
     this.data.failsByLevel[levelId] = 0;
@@ -354,6 +374,21 @@ export class StorageService {
     this.data.theme = this.getTheme() === 'light' ? 'dark' : 'light';
     this.save();
     return this.data.theme;
+  }
+
+  getLang(): GameLang {
+    return this.data.lang === 'hi' ? 'hi' : 'kn';
+  }
+
+  setLang(lang: GameLang): void {
+    this.data.lang = lang;
+    this.save();
+  }
+
+  toggleLang(): GameLang {
+    this.data.lang = this.getLang() === 'kn' ? 'hi' : 'kn';
+    this.save();
+    return this.data.lang;
   }
 
   /** Evaluates whether today's Daily Night Bonus is available and how many coins it pays. */

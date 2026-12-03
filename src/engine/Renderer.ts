@@ -104,7 +104,7 @@ export class CartoonRenderer {
     }
 
     if (state.mechanic === 'flashlight') {
-      this.drawFlashlightMask(ctx, state.sleeper);
+      this.drawFlashlightMask(ctx, state.sleeper, state.mosquitoes, state.props, state.timeSec);
     }
 
     this.drawTracers(ctx, state.tracers);
@@ -304,7 +304,8 @@ export class CartoonRenderer {
     ctx.arc(419, 547, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    if (!props?.lampOff) {
+    const lampLit = mechanic === 'flashlight' ? (props?.emergencyLightMs ?? 0) > 0 : !props?.lampOff;
+    if (lampLit) {
       const lampGlow = ctx.createRadialGradient(418, 456, 8, 418, 456, 115);
       lampGlow.addColorStop(0, 'rgba(255, 214, 120, 0.34)');
       lampGlow.addColorStop(1, 'rgba(255, 214, 120, 0)');
@@ -317,7 +318,7 @@ export class CartoonRenderer {
     ctx.fillStyle = '#d4a373';
     ctx.fillRect(414, 472, 8, 38);
     ctx.fillRect(402, 505, 32, 6);
-    ctx.fillStyle = props?.lampOff ? '#475569' : '#ffd166';
+    ctx.fillStyle = lampLit ? '#ffd166' : '#475569';
     ctx.beginPath();
     ctx.moveTo(398, 434);
     ctx.lineTo(438, 434);
@@ -326,22 +327,50 @@ export class CartoonRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#ef476f';
+    const clockRinging = (props?.alarmRingingMs ?? 0) > 0;
+    const cx = clockRinging ? 392 + Math.sin(timeSec * 42) * 3 : 392;
+    const cy = 496;
+    if (clockRinging) {
+      ctx.strokeStyle = 'rgba(255, 77, 109, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 18 + Math.sin(timeSec * 20) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = clockRinging ? '#ff2a55' : '#ef476f';
     ctx.beginPath();
-    ctx.arc(392, 496, 13, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 13, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#fff9eb';
     ctx.beginPath();
-    ctx.arc(392, 496, 9, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#2b2d42';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(392, 496);
-    ctx.lineTo(392, 490);
-    ctx.moveTo(392, 496);
-    ctx.lineTo(397, 498);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - 6);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + 5, cy + 2);
     ctx.stroke();
+
+    // Night 4 Monsoon crosswind streaks
+    if (props?.windX) {
+      const dir = props.windX > 0 ? 1 : -1;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 8; i++) {
+        const y = 110 + i * 52;
+        const offset = ((timeSec * 340 * dir + i * 95) % (WORLD_WIDTH + 100) + (WORLD_WIDTH + 100)) % (WORLD_WIDTH + 100) - 50;
+        ctx.beginPath();
+        ctx.moveTo(offset, y);
+        ctx.lineTo(offset + dir * 48, y + 6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Interactive Ceiling Fan (top center)
     const fanAngle = props?.fanAngle ?? timeSec * 2.2;
@@ -807,6 +836,18 @@ export class CartoonRenderer {
   ): void {
     ctx.save();
     ctx.translate(m.x, m.y);
+    if (m.isDecoy) {
+      ctx.globalAlpha = 0.45 + 0.18 * Math.sin(timeSec * 16);
+    }
+
+    if (m.kind === 'singer' && (m.chargeTimerMs ?? 0) > 400) {
+      const chargePct = Math.min(1, (m.chargeTimerMs ?? 0) / 2400);
+      ctx.strokeStyle = `rgba(244, 114, 182, ${(0.25 + chargePct * 0.65).toFixed(2)})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius + 8 + chargePct * 16, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (m.kind === 'boss' && bossShielded) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
@@ -1150,13 +1191,20 @@ export class CartoonRenderer {
     ctx.restore();
   }
 
-  private drawFlashlightMask(ctx: CanvasRenderingContext2D, sleeper: SleeperState): void {
+  private drawFlashlightMask(
+    ctx: CanvasRenderingContext2D,
+    sleeper: SleeperState,
+    mosquitoes: Mosquito[],
+    props: InteractivePropsState | undefined,
+    timeSec: number
+  ): void {
+    const emergencyOn = (props?.emergencyLightMs ?? 0) > 0;
     ctx.save();
-    ctx.fillStyle = 'rgba(4, 7, 18, 0.58)';
+    ctx.fillStyle = emergencyOn ? 'rgba(4, 7, 18, 0.34)' : 'rgba(3, 6, 16, 0.91)';
     ctx.beginPath();
     ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     // Cut out flashlight cone from Uncle's gun using even-odd fill rule!
-    const spread = 0.28;
+    const spread = emergencyOn ? 0.42 : 0.25;
     const len = 760;
     const gx = sleeper.gunPivotX;
     const gy = sleeper.gunPivotY;
@@ -1165,6 +1213,26 @@ export class CartoonRenderer {
     ctx.lineTo(gx + Math.cos(sleeper.gunAngle + spread) * len, gy + Math.sin(sleeper.gunAngle + spread) * len);
     ctx.closePath();
     ctx.fill('evenodd');
+
+    // Faint blinking glowing eyes in darkness + lamp switch hint so darkness feels fair & eerie!
+    if (!emergencyOn) {
+      const blinkAlpha = Math.max(0.15, 0.45 + 0.45 * Math.sin(timeSec * 5.5));
+      ctx.globalAlpha = blinkAlpha;
+      for (const m of mosquitoes) {
+        if (m.y < 520) {
+          ctx.fillStyle = m.kind === 'ninja' ? '#facc15' : '#ff4d6d';
+          ctx.beginPath();
+          ctx.arc(m.x - 4, m.y - 2, 2.3, 0, Math.PI * 2);
+          ctx.arc(m.x + 4, m.y - 2, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(418, 454, 18, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

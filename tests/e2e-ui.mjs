@@ -164,7 +164,18 @@ async function main() {
     assert.equal(themeState.hasPlay, true);
     assert.equal(themeState.hasDaily, true);
 
-    // 3. Verify 10-Night Journey strip, ad-banner safe spacing, Daily Bonus & Goal Pill
+    // 3. Verify 10-Night Journey strip, Kannada/Hindi switcher, ad-banner safe spacing, Daily Bonus & Goal Pill
+    const langBtnText = await evalJs(cdp, `document.getElementById('menu-lang-btn')?.textContent?.trim()`);
+    assert.equal(langBtnText, 'ಕನ್ನಡ', 'Kannada edition should default to Kannada on fresh load');
+    await evalJs(cdp, `document.getElementById('menu-lang-btn').click()`);
+    await sleep(80);
+    assert.equal(
+      await evalJs(cdp, `document.getElementById('menu-lang-btn')?.textContent?.trim()`),
+      '🇮🇳 हिं'
+    );
+    await evalJs(cdp, `document.getElementById('menu-lang-btn').click()`);
+    await sleep(80);
+
     const journeyCount = await evalJs(cdp, `document.querySelectorAll('.journey-dot').length`);
     assert.equal(journeyCount, 10, 'Campaign journey strip should show all 10 nights');
 

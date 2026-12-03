@@ -17,7 +17,6 @@ class AdManager {
   private initialized = false;
   private bannerVisible = false;
   private lastInterstitialAt = 0;
-  private levelsSinceInterstitial = 0;
   private readonly isNative = Capacitor.isNativePlatform();
 
   async init(): Promise<void> {
@@ -103,16 +102,12 @@ class AdManager {
     }
   }
 
-  async maybeShowInterstitial(trigger: 'level_clear' | 'game_over', levelId = 2): Promise<void> {
-    // Protect Day-1 retention: never interrupt Night 1 players with interstitials
-    if (levelId <= 1) return;
-
-    if (trigger === 'level_clear') {
-      this.levelsSinceInterstitial += 1;
-      if (this.levelsSinceInterstitial < AD_CONFIG.interstitialLevelInterval) {
-        return;
-      }
-    }
+  async maybeShowInterstitial(
+    trigger: 'start_night' | 'next_night' | 'level_clear' | 'game_over',
+    levelId = 2
+  ): Promise<void> {
+    // Protect first-time Night 1 launch, but show when starting Night 2+, Next Night button, or Losing!
+    if (trigger === 'start_night' && levelId <= 1) return;
 
     const now = Date.now();
     if (now - this.lastInterstitialAt < AD_CONFIG.interstitialCooldownMs) {
@@ -120,7 +115,6 @@ class AdManager {
     }
 
     this.lastInterstitialAt = now;
-    this.levelsSinceInterstitial = 0;
 
     if (this.isNative) {
       const handles: Array<{ remove: () => Promise<void> }> = [];

@@ -58,16 +58,19 @@ const memStorage = installBrowserGlobals();
 
 import {
   CLUTCH_SAVE_BONUS,
+  RANK_META,
   computeCampaignCoins,
   computeComboMultiplier,
   computeDailyReward,
   computeStarRating,
+  computeWinningRank,
   getDateKey,
   getYesterdayDateKey,
   isClutchSave,
   isFeverCombo,
   resolveDefaultTheme,
 } from '../src/engine/GameRules';
+import { getStrings } from '../src/config/i18n';
 import { getLevelConfig, getNightTheme, TOTAL_CAMPAIGN_LEVELS } from '../src/config/levels';
 import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService } from '../src/services/Storage';
 import { GameEngine } from '../src/engine/GameEngine';
@@ -202,8 +205,17 @@ test('Levels: campaign pacing, boss cadence, and endless wave generation', () =>
   const actualMechanics = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, i) => getLevelConfig(i + 1).mechanic);
   assert.deepEqual(actualMechanics, expectedMechanics);
   for (let i = 1; i <= TOTAL_CAMPAIGN_LEVELS; i++) {
-    assert.ok(getLevelConfig(i).twistLabel.length > 0, `Night ${i} has twistLabel`);
+    const cfg = getLevelConfig(i);
+    assert.ok(cfg.twistLabel.length > 0, `Night ${i} has twistLabel`);
+    assert.ok(cfg.bulletBudget > cfg.targetKills, `Night ${i} bulletBudget > targetKills`);
   }
+
+  // Winning Ranks calculation & payout bonus
+  assert.equal(computeWinningRank(92, 6, 13, 4, 4), 'S+');
+  assert.equal(computeWinningRank(80, 2, 13, 3, 4), 'S');
+  assert.equal(computeWinningRank(60, 1, 13, 2, 4), 'A');
+  assert.equal(computeWinningRank(35, 0, 13, 1, 4), 'C');
+  assert.equal(RANK_META['S+'].bonusCoins, 15);
 });
 
 test('StorageService: defaults to dark theme, persists toggle, daily streak, and DDA', () => {
@@ -468,7 +480,12 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 220 });
   assert.equal(internal.mosquitoes[0].hp, 6, 'Boss shielded while guard lives');
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 260, clientY: 220 });
-  assert.equal(internal.mosquitoes.length, 1, 'Guard killed');
+  assert.equal(
+    internal.mosquitoes.some((m) => m.kind === 'guard'),
+    false,
+    'Guard killed'
+  );
+  assert.equal(internal.mosquitoes.length, 2, 'Guard revenge diver spawned');
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 220 });
   assert.equal(internal.mosquitoes[0].hp, 5, 'Boss vulnerable once guards cleared');
 
@@ -554,4 +571,88 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   assert.equal(internal.mosquitoes.length, 0);
 
   engine.destroy();
+});
+
+test('GameEngine: strict aim-only hit detection, side miss, and finite level bullets', () => {
+  memStorage.clear();
+  let lastSummary: Record<string, unknown> | undefined;
+  let lastHud: { bulletsRemaining: number; totalBullets: number } | undefined;
+  const canvas = createMockCanvas();
+  const engine = new GameEngine(canvas, {
+    onPhaseChange: (_p, summary) => {
+      if (summary) lastSummary = summary as unknown as Record<string, unknown>;
+    },
+    onHudUpdate: (hud) => {
+      lastHud = { bulletsRemaining: hud.bulletsRemaining, totalBullets: hud.totalBullets };
+    },
+  });
+
+  engine.startCampaignLevel(1); // Night 1: 13 bullets
+  assert.equal(lastHud?.totalBullets, 13);
+  assert.equal(lastHud?.bulletsRemaining, 13);
+
+  const internal = engine as unknown as {
+    mosquitoes: Array<Record<string, unknown>>;
+    reloadMs: number;
+    handlePointerDown: (e: unknown) => void;
+  };
+  internal.mosquitoes = [
+    {
+      id: 901,
+      kind: 'normal',
+      x: 200,
+      y: 260,
+      vx: 0,
+      vy: 0,
+      radius: 18,
+      hitRadius: 19,
+      hp: 1,
+      maxHp: 1,
+      speed: 50,
+      wingPhase: 0,
+      wobblePhase: 0,
+      wobbleFreq: 3,
+      state: 'flying',
+      stateTimer: 1000,
+      flashTimer: 0,
+      points: 100,
+      targetX: 210,
+      targetY: 562,
+    },
+  ];
+
+  // Shooting 38px to the side of (200, 260) MUST MISS (do NOT hit side)
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 238, clientY: 260 });
+  assert.equal(internal.mosquitoes.length, 1, 'Side shot must miss cleanly');
+  assert.equal(lastHud?.bulletsRemaining, 12);
+
+  // Shooting directly on target (200, 260) hits cleanly
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 260 });
+  assert.equal(internal.mosquitoes.length, 0, 'Direct aimed shot kills target');
+  assert.equal(lastHud?.bulletsRemaining, 11);
+
+  // Depleting all remaining 11 bullets triggers Out of Bullets loss
+  for (let i = 0; i < 11; i++) {
+    internal.reloadMs = 0; // simulate finished clip reload timer
+    internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
+  }
+  assert.equal(engine.getPhase(), 'game_over');
+  assert.equal(lastSummary?.loseReason, 'ammo');
+  assert.equal(lastSummary?.bulletsLeft, 0);
+
+  engine.destroy();
+});
+
+test('i18n & StorageService: defaults to Kannada, toggles Hindi cleanly, and exposes localized strings', () => {
+  memStorage.clear();
+  const s = new StorageService();
+  assert.equal(s.getLang(), 'kn');
+  assert.match(getStrings('kn').brandTitle, /Sulle/);
+  assert.equal(getStrings('hi').brandTitle, 'Machchhar');
+  assert.ok(getStrings('kn').nightTwists[1]?.length);
+
+  assert.equal(s.toggleLang(), 'hi');
+  const reloaded = new StorageService();
+  assert.equal(reloaded.getLang(), 'hi');
+  assert.equal(reloaded.toggleLang(), 'kn');
 });

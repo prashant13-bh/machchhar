@@ -1,3 +1,4 @@
+import { getStrings } from '../config/i18n';
 import {
   BOOSTER_COSTS,
   getLevelConfig,
@@ -14,6 +15,7 @@ import {
 } from '../config/profile';
 import type { HudSnapshot } from '../engine/Entities';
 import type { GameEngine, GamePhase, RunSummary, StartRunOptions } from '../engine/GameEngine';
+import { RANK_META, type RankGrade } from '../engine/GameRules';
 import { adManager } from '../services/AdManager';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
@@ -229,6 +231,7 @@ export class UIController {
     const scoreEl = this.root.querySelector('#hud-score');
     const goalEl = this.root.querySelector('#hud-goal');
     const ammoEl = this.root.querySelector('#hud-ammo');
+    const mechEl = this.root.querySelector('#hud-mechanic');
     const comboEl = this.root.querySelector('#hud-combo');
     const bossWrap = this.root.querySelector('#hud-boss-wrap');
     const bossFill = this.root.querySelector('#hud-boss-fill') as HTMLElement | null;
@@ -249,14 +252,18 @@ export class UIController {
       }
     }
     if (ammoEl) {
+      const reserveText = hud.bulletsRemaining <= 4 ? `<strong style="color:var(--accent-pink)">${hud.bulletsRemaining} left</strong>` : `${hud.bulletsRemaining} left`;
       if (hud.racketMs > 0) {
-        ammoEl.innerHTML = `<span style="color:var(--accent-sky)">INFINITE ZAP</span>`;
+        ammoEl.innerHTML = `<span style="color:var(--accent-sky)">⚡ INFINITE ZAP</span>`;
       } else if (hud.reloadMs > 0) {
-        ammoEl.innerHTML = `<span style="color:var(--accent-orange)">RELOADING...</span>`;
+        ammoEl.innerHTML = `<span style="color:var(--accent-orange)">RELOADING (${hud.bulletsRemaining})</span>`;
       } else {
         const bullets = '🔸'.repeat(hud.ammo) + '▫️'.repeat(Math.max(0, hud.maxAmmo - hud.ammo));
-        ammoEl.textContent = hud.ammo < hud.maxAmmo ? `${bullets} ↻` : bullets;
+        ammoEl.innerHTML = `${bullets} · ${reserveText}`;
       }
+    }
+    if (mechEl) {
+      mechEl.textContent = hud.mechanicHint ?? '';
     }
     if (comboEl) {
       if (hud.combo >= 2) {
@@ -330,6 +337,8 @@ export class UIController {
     const goalHint = storage.getNextGoalHint();
     const activeTitle = storage.getActiveTitleLabel();
     const equippedSkin = getBlasterSkin(save.equippedSkin);
+    const t = getStrings(storage.getLang());
+    const twistDisplay = t.nightTwists[nextLevel] ?? nextCfg.twistLabel;
     const journeyDots = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, idx) => {
       const id = idx + 1;
       const cleared = (save.starsByLevel[id] ?? 0) > 0;
@@ -352,7 +361,8 @@ export class UIController {
         </div>
         <div class="hud-actions">
           ${save.winStreak >= 2 ? `<div class="hud-pill" style="color:var(--accent-pink)">🔥 ${save.winStreak}</div>` : ''}
-          <button id="menu-profile-btn" class="hud-pill profile-pill-btn" title="Profile &amp; Blaster Armory" style="max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${save.avatar} ${this.escapeHtml(save.nickname)}</button>
+          <button id="menu-lang-btn" class="hud-pill profile-pill-btn" title="Switch Kannada / Hindi">${t.langButtonLabel}</button>
+          <button id="menu-profile-btn" class="hud-pill profile-pill-btn" title="Profile &amp; Blaster Armory" style="max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${save.avatar} ${this.escapeHtml(save.nickname)}</button>
           <button id="menu-theme-btn" class="icon-btn" title="Switch Light / Dark">${themeIcon}</button>
           <button id="menu-guide-btn" class="icon-btn" title="Field Guide">${SVG.book}</button>
           <button id="menu-mute-btn" class="icon-btn" title="Toggle Sound (M)">${soundIcon}</button>
@@ -362,12 +372,13 @@ export class UIController {
       <div class="screen-backdrop menu-dock">
         <div class="card">
           <div class="game-badge">
-            ${nextCfg.role === 'spike' ? 'HARD NIGHT AHEAD' : nextCfg.role === 'boss' ? 'BOSS NIGHT' : 'RAAT KA DAAKU'} · ${this.escapeHtml(nextCfg.twistLabel)}
+            ${nextCfg.role === 'spike' ? '🔥' : nextCfg.role === 'boss' ? '👑' : ''} ${t.brandTagline} · 🔫 ${nextCfg.bulletBudget} ${t.bulletsBadgeSuffix}
           </div>
-          <h1 class="title-main">Machchhar</h1>
+          <h1 class="title-main">${this.escapeHtml(t.brandTitle)}</h1>
           <p class="subtitle">
-            ${this.escapeHtml(activeTitle)} · ${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)} — Guard Uncle's sleep!
-            ${dda.statusLabel === 'Spicy!' ? '<br><strong style="color:var(--accent-pink)">Win Streak Active: Speed Boosted!</strong>' : ''}
+            ${this.escapeHtml(twistDisplay)}<br>
+            <small style="color:var(--text-muted)">${this.escapeHtml(activeTitle)} · ${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)}</small>
+            ${dda.statusLabel === 'Spicy!' ? '<br><strong style="color:var(--accent-pink)">🌶️ Win Streak Boost Active</strong>' : ''}
           </p>
 
           ${
@@ -377,12 +388,6 @@ export class UIController {
           }
 
           <div class="journey-strip" aria-label="Campaign Nights Progress">${journeyDots}</div>
-
-          <div class="stats-row">
-            <div class="stat-box"><strong>${save.highScore.toLocaleString()}</strong><span>Best Score</span></div>
-            <div class="stat-box"><strong>${save.totalSwatted}</strong><span>Blasted</span></div>
-            <div class="stat-box"><strong>${save.achievements.length}/${ACHIEVEMENTS.length}</strong><span>Trophies</span></div>
-          </div>
 
           <div class="booster-bar">
             <button id="buy-racket-btn" class="booster-chip ${this.loadout.starterPowerUp === 'racket' ? 'active' : ''}">
@@ -400,21 +405,21 @@ export class UIController {
           </div>
 
           <div class="btn-stack">
-            <button id="play-btn" class="btn-primary">▶ PLAY NIGHT ${nextLevel}</button>
+            <button id="play-btn" class="btn-primary">${t.playNightPrefix} ${nextLevel}</button>
             <div class="btn-row">
-              <button id="levels-btn" class="btn-secondary">NIGHTS</button>
-              <button id="endless-btn" class="btn-secondary">ENDLESS</button>
+              <button id="levels-btn" class="btn-secondary">${t.nightsBtn}</button>
+              <button id="endless-btn" class="btn-secondary">${t.endlessBtn}</button>
             </div>
             <button id="boost-ad-btn" class="btn-reward">
               ${
                 this.loadout.scoreMultiplier === 2 && this.loadout.starterPowerUp === 'racket'
-                  ? 'ZAP + 2X SCORE ARMED!'
-                  : 'FREE ZAP + 2X SCORE (WATCH AD)'
+                  ? t.freeBoostArmed
+                  : t.freeBoostBtn
               }
             </button>
           </div>
           <div class="legal-footer">
-            <button id="menu-badges-btn" class="link-btn">Trophies</button>
+            <button id="menu-badges-btn" class="link-btn">Trophies (${save.achievements.length}/${ACHIEVEMENTS.length})</button>
             <span>·</span>
             <button id="legal-privacy-btn" class="link-btn">Privacy</button>
             <span>·</span>
@@ -447,6 +452,14 @@ export class UIController {
         nativeBridge.haptic('clear');
         this.renderMenu();
       }
+    });
+
+    this.root.querySelector('#menu-lang-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      storage.toggleLang();
+      audioEngine.stopBuzz();
+      this.renderMenu();
     });
 
     this.root.querySelector('#menu-profile-btn')?.addEventListener('click', () => {
@@ -489,10 +502,11 @@ export class UIController {
     this.bindBoosterPurchase('#buy-coil-btn', 'coil');
     this.bindBoosterPurchase('#buy-heart-btn', 'pillow');
 
-    this.root.querySelector('#play-btn')?.addEventListener('click', () => {
+    this.root.querySelector('#play-btn')?.addEventListener('click', async () => {
       audioEngine.unlock();
       audioEngine.playUiClick();
       nativeBridge.haptic('ui');
+      await adManager.maybeShowInterstitial('start_night', nextLevel);
       this.tryLaunchCampaign(nextLevel);
     });
 
@@ -934,6 +948,7 @@ export class UIController {
   private renderLevelSelect(): void {
     this.currentScreen = 'levels';
     const save = storage.getData();
+    const t = getStrings(storage.getLang());
     const maxDisplay = Math.max(TOTAL_CAMPAIGN_LEVELS, save.highestUnlockedLevel);
 
     const tiles = Array.from({ length: maxDisplay }, (_, idx) => {
@@ -942,16 +957,21 @@ export class UIController {
       const theme = getNightTheme(id);
       const unlocked = id <= save.highestUnlockedLevel;
       const stars = save.starsByLevel[id] ?? 0;
-      const starsHtml = unlocked ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '🔒 Locked';
+      const rank = save.ranksByLevel[id] as RankGrade | undefined;
+      const starsHtml = unlocked
+        ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}${rank ? ` · Rank ${rank}` : ''}`
+        : '🔒 Locked';
       const badge = cfg.isBossLevel ? '👑' : cfg.role === 'spike' ? '🔥' : '';
+      const localizedName = (t.nightNames[id] ?? cfg.name).replace(/^Night \d+:\s*/, '');
+      const localizedTwist = t.nightTwists[id] ?? cfg.twistLabel;
 
       return `
         <button class="level-tile ${unlocked ? '' : 'locked'}" data-level="${id}" ${unlocked ? '' : 'disabled'}>
           <div class="level-tile-head">
             <span>Night ${id} ${badge}</span>
-            <span>${cfg.targetKills} 🦟</span>
+            <span>${cfg.targetKills} 🦟 · 🔫 ${cfg.bulletBudget}</span>
           </div>
-          <div class="level-tile-sub">${this.escapeHtml(cfg.name.replace(/^Night \d+:\s*/, ''))} · ${theme.label} · ${this.escapeHtml(cfg.twistLabel)}</div>
+          <div class="level-tile-sub">${this.escapeHtml(localizedName)} · ${theme.label} · ${this.escapeHtml(localizedTwist)}</div>
           <div class="level-tile-stars">${starsHtml}</div>
         </button>
       `;
@@ -960,9 +980,9 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
-          <div class="game-badge">SELECT NIGHT</div>
-          <h2>Choose Your Battle</h2>
-          <p class="subtitle">👑 Boss Nights · 🔥 Hard Nights · Earn 3 stars!</p>
+          <div class="game-badge">${t.chooseNightBadge}</div>
+          <h2>${t.selectNightTitle}</h2>
+          <p class="subtitle">${t.selectNightSub}</p>
           <div class="level-grid">${tiles}</div>
           <button id="back-menu-btn" class="btn-secondary">← BACK TO MENU</button>
         </div>
@@ -970,11 +990,12 @@ export class UIController {
     `;
 
     this.root.querySelectorAll('.level-tile').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const lvl = Number((btn as HTMLElement).dataset.level);
         if (!lvl) return;
         audioEngine.unlock();
         audioEngine.playUiClick();
+        await adManager.maybeShowInterstitial('start_night', lvl);
         this.tryLaunchCampaign(lvl);
       });
     });
@@ -1009,6 +1030,7 @@ export class UIController {
         </div>
         <div id="hud-tags" class="powerup-tags"></div>
       </div>
+      <div id="hud-mechanic" class="hud-mechanic-pill"></div>
     `;
 
     this.root.querySelector('#hud-ammo')?.addEventListener('click', (e) => {
@@ -1033,14 +1055,15 @@ export class UIController {
 
   private renderPauseModal(): void {
     const muteText = audioEngine.isMuted() ? 'SOUND: OFF' : 'SOUND: ON';
+    const t = getStrings(storage.getLang());
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
           <div class="game-badge">PAUSED</div>
-          <h2>Shhh... Don't Wake Him</h2>
-          <p class="subtitle">Take a breather before the mosquitoes return.</p>
+          <h2>${t.pausedTitle}</h2>
+          <p class="subtitle">${t.pausedSub}</p>
           <div class="btn-stack">
-            <button id="resume-btn" class="btn-primary">▶ RESUME</button>
+            <button id="resume-btn" class="btn-primary">${t.resumeBtn}</button>
             <button id="pause-mute-btn" class="btn-secondary">${muteText}</button>
             ${
               nativeBridge.hasAndroidBridge()
@@ -1074,25 +1097,34 @@ export class UIController {
   private renderLevelClearModal(): void {
     const s = this.lastSummary;
     if (!s) return;
+    const t = getStrings(storage.getLang());
     const starsHtml = '⭐'.repeat(s.stars) + '☆'.repeat(3 - s.stars);
+    const rank = s.rank ?? 'B';
+    const rankInfo = RANK_META[rank];
     const nextCfg = getLevelConfig(s.levelId + 1);
     const nextTheme = getNightTheme(s.levelId + 1);
+    const nextName = t.nightNames[s.levelId + 1] ?? nextCfg.name;
 
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
-          <div class="game-badge">SWEET DREAMS</div>
-          <h2>${s.levelName} Cleared!</h2>
+          <div class="game-badge">${t.winBadge}</div>
+          <h2>${t.nightNames[s.levelId] ?? s.levelName} ${t.winTitleSuffix}</h2>
+          <div class="rank-emblem" style="border-color:${rankInfo.color}">
+            <strong style="color:${rankInfo.color}">RANK ${rank}</strong>
+            <span>${this.escapeHtml(rankInfo.title)}</span>
+          </div>
           <div class="stars-display">${starsHtml}</div>
-          <div class="goal-pill">Up Next: ${nextCfg.name} (${nextTheme.label})</div>
+          <div class="goal-pill">Up Next: ${this.escapeHtml(nextName)} (${nextTheme.label} · 🔫 ${nextCfg.bulletBudget})</div>
           <div class="stats-row">
             <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
             <div class="stat-box"><strong>${s.accuracy}%</strong><span>Accuracy</span></div>
+            <div class="stat-box"><strong>${s.bulletsLeft ?? 0}/${s.totalBullets ?? 0}</strong><span>Bullets</span></div>
             <div class="stat-box"><strong>+${s.coinsEarned} 🪙</strong><span>Coins</span></div>
           </div>
           <div class="btn-stack">
-            <button id="next-level-btn" class="btn-primary">▶ NEXT NIGHT (${s.levelId + 1})</button>
-            <button id="double-coins-btn" class="btn-reward">DOUBLE COINS (+${s.coinsEarned}) — WATCH AD</button>
+            <button id="next-level-btn" class="btn-primary">${t.nextNightBtn} (${s.levelId + 1})</button>
+            <button id="double-coins-btn" class="btn-reward">DOUBLE COINS (+${s.coinsEarned}) — ${t.doubleCoinsBtn}</button>
             <div class="btn-row">
               <button id="replay-level-btn" class="btn-secondary">REPLAY</button>
               <button id="clear-share-btn" class="btn-secondary">SHARE</button>
@@ -1105,7 +1137,7 @@ export class UIController {
 
     this.root.querySelector('#next-level-btn')?.addEventListener('click', async () => {
       audioEngine.playUiClick();
-      await adManager.maybeShowInterstitial('level_clear', s.levelId);
+      await adManager.maybeShowInterstitial('next_night', s.levelId + 1);
       this.tryLaunchCampaign(s.levelId + 1);
     });
 
@@ -1143,34 +1175,38 @@ export class UIController {
   private renderGameOverModal(): void {
     const s = this.lastSummary;
     if (!s) return;
+    const t = getStrings(storage.getLang());
+    const outOfAmmo = s.loseReason === 'ammo';
     const isNearMiss = s.mode === 'campaign' && s.remainingToWin > 0 && s.remainingToWin <= 4;
 
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
           <div class="game-badge badge-danger">
-            ${isNearMiss ? `SO CLOSE! ONLY ${s.remainingToWin} LEFT` : 'ALARM RINGING'}
+            ${outOfAmmo ? t.loseAmmoBadge : isNearMiss ? `SO CLOSE! ONLY ${s.remainingToWin} LEFT` : t.loseBitesBadge}
           </div>
-          <h2>He Woke Up Grumpy!</h2>
+          <h2>${outOfAmmo ? t.loseAmmoTitle : t.loseBitesTitle}</h2>
           <p class="subtitle">
             ${
-              isNearMiss
-                ? `You only needed <strong>${s.remainingToWin} more</strong> mosquito${s.remainingToWin > 1 ? 'es' : ''}! Finish it now!`
-                : 'Too many mosquito bites disturbed his sleep.'
+              outOfAmmo
+                ? `You used all bullets with <strong>${s.remainingToWin}</strong> left! Aim carefully.`
+                : isNearMiss
+                  ? `You only needed <strong>${s.remainingToWin} more</strong> mosquito${s.remainingToWin > 1 ? 'es' : ''}! Finish it now!`
+                  : t.loseBitesSub
             }
           </p>
           <div class="stats-row">
             <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
             <div class="stat-box"><strong>${s.kills}</strong><span>Blasted</span></div>
-            <div class="stat-box"><strong>x${s.maxCombo}</strong><span>Max Combo</span></div>
+            <div class="stat-box"><strong>${s.accuracy}%</strong><span>Accuracy</span></div>
           </div>
           <div class="btn-stack">
             ${
               !s.revivedUsed
-                ? `<button id="revive-ad-btn" class="btn-reward">REVIVE +2 HEARTS &amp; ZAP (WATCH AD)</button>`
+                ? `<button id="revive-ad-btn" class="btn-reward">${outOfAmmo ? t.reviveAmmoBtn : t.reviveBitesBtn}</button>`
                 : ''
             }
-            <button id="retry-btn" class="btn-primary">TRY AGAIN</button>
+            <button id="retry-btn" class="btn-primary">${t.tryAgainBtn}</button>
             <div class="btn-row">
               <button id="gameover-share-btn" class="btn-secondary">SHARE</button>
               <button id="gameover-menu-btn" class="btn-secondary">MENU</button>
@@ -1182,7 +1218,7 @@ export class UIController {
 
     this.root.querySelector('#revive-ad-btn')?.addEventListener('click', async () => {
       audioEngine.playUiClick();
-      const ok = await adManager.showRewardedAd('Second Wind (+2 Hearts & Zap)');
+      const ok = await adManager.showRewardedAd(outOfAmmo ? '+10 Bullets & Zap' : 'Second Wind (+2 Hearts & Zap)');
       if (ok) {
         this.engine.revive(2);
       }

@@ -1,2 +1,1 @@
-# Replace pub-0000000000000000 with your real Google AdMob Publisher ID before production release
-google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
+google.com, pub-4294909088049855, DIRECT, f08c47fec0942fa0

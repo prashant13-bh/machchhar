@@ -27,10 +27,10 @@ export const AD_CONFIG = {
   } satisfies AdUnitSet,
 
   /** Minimum milliseconds between interstitial ads so players are never spammed */
-  interstitialCooldownMs: 60_000,
+  interstitialCooldownMs: 35_000,
 
-  /** Show interstitial between levels every N completed levels */
-  interstitialLevelInterval: 2,
+  /** Show interstitial whenever user taps Next Night / Start Night button or loses */
+  interstitialLevelInterval: 1,
 
   /** Web AdSense / H5 Games Ads configuration (optional for web deployment) */
   web: {

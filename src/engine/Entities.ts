@@ -30,6 +30,9 @@ export interface Mosquito {
   orbitAngle?: number;
   orbitParentId?: number;
   soundWaveTimerMs?: number;
+  isDecoy?: boolean;
+  decoyLifeMs?: number;
+  chargeTimerMs?: number;
 }
 
 export interface SoundWaveRing {
@@ -39,6 +42,7 @@ export interface SoundWaveRing {
   maxRadius: number;
   lifeMs: number;
   maxLifeMs: number;
+  fromBass?: boolean;
 }
 
 export interface GeckoHelper {
@@ -49,13 +53,21 @@ export interface GeckoHelper {
   speed: number;
   snackCooldownMs: number;
   scaredTimerMs: number;
+  snacksEaten: number;
 }
 
 export interface InteractivePropsState {
   fanAngle: number;
   fanTurboMs: number;
   alarmCooldownMs: number;
+  alarmRingingMs: number;
+  alarmCycleMs: number;
+  alarmFrenzyMs: number;
   lampOff: boolean;
+  emergencyLightMs: number;
+  windX: number;
+  windCycleMs: number;
+  discoBeatMs: number;
 }
 
 export interface FloatingPowerUp {
@@ -166,10 +178,13 @@ export interface HudSnapshot {
   targetKills: number;
   ammo: number;
   maxAmmo: number;
+  bulletsRemaining: number;
+  totalBullets: number;
   reloadMs: number;
   bossActive: boolean;
   bossHpRatio: number;
   racketMs: number;
   coilMs: number;
   scoreMultiplier: number;
+  mechanicHint?: string;
 }

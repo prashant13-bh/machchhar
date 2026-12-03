@@ -1,3 +1,4 @@
+import { getStrings } from '../config/i18n';
 import type { PowerUpKind } from '../config/levels';
 import { storage } from './Storage';
 
@@ -22,18 +23,22 @@ type BufferKey =
   | 'singer2'
   | 'singer3'
   | 'singer4'
+  | 'knPack'
   | MemeClipKey;
 
-const MEME_CAPTIONS: Record<MemeClipKey, string> = {
-  memeChalo: 'Chalo!',
-  memeAayein: 'Aayein?!',
-  memeYehKyaHai: 'Yeh kya hai?!',
-  memeKyaRe: 'Kya re?!',
-  memeBaingan: 'Baingan!',
-  memeBaapRe: 'Baap re!',
-  memeBachaLo: 'Amma! Bacha lo!',
-  memeEkSecond: 'Lekin ek second...',
-  memeYeLe: 'Ye le!',
+/** Millisecond-analyzed phrase slices inside public/audio/kn/kn-pack.mp3 (16.22s total). */
+const KN_SPRITES: Record<MemeClipKey | 'scream' | 'miss', { offset: number; duration: number }> = {
+  memeChalo: { offset: 0.04, duration: 1.25 },
+  scream: { offset: 2.22, duration: 0.78 },
+  memeYehKyaHai: { offset: 3.05, duration: 3.7 },
+  memeKyaRe: { offset: 8.45, duration: 1.15 },
+  memeEkSecond: { offset: 10.8, duration: 1.75 },
+  memeBachaLo: { offset: 12.82, duration: 1.78 },
+  memeYeLe: { offset: 14.32, duration: 1.2 },
+  memeAayein: { offset: 7.78, duration: 0.42 },
+  memeBaapRe: { offset: 2.22, duration: 0.78 },
+  memeBaingan: { offset: 14.7, duration: 1.45 },
+  miss: { offset: 14.7, duration: 1.45 },
 };
 
 /**
@@ -60,7 +65,12 @@ class AudioEngine {
   private singerSampleSource: AudioBufferSourceNode | null = null;
   private singerSampleGain: GainNode | null = null;
 
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private voiceDuckUntilMs = 0;
   private lastMemeAt = 0;
+  private lastOuchAt = 0;
+
+  private static readonly VOICE_MIN_GAP_MS = 8500;
 
   isMuted(): boolean {
     return this.muted;
@@ -104,6 +114,7 @@ class AudioEngine {
     ['singer2', './audio/singer-2.mp3'],
     ['singer3', './audio/singer-3.mp3'],
     ['singer4', './audio/singer-4.mp3'],
+    ['knPack', './audio/kn/kn-pack.mp3'],
     ['memeChalo', './audio/meme-chalo.mp3'],
     ['memeAayein', './audio/meme-aayein.mp3'],
     ['memeYehKyaHai', './audio/meme-yeh-kya-hai.mp3'],
@@ -199,29 +210,46 @@ class AudioEngine {
   }
 
   /**
-   * Plays one of the 9 user-provided meme clips (throttled so clips never clash)
-   * and returns its caption for Uncle's speech bubble.
+   * Plays one of the user meme clips cleanly on a single voice channel (no overlap/noise),
+   * and defers chatter to later in a night unless forced on major events.
    */
-  playMeme(key: MemeClipKey, force = false, minGapMs = 1150): string | null {
+  playMeme(
+    key: MemeClipKey,
+    force = false,
+    minGapMs = AudioEngine.VOICE_MIN_GAP_MS,
+    progressRatio = 1,
+    consecutiveMisses = 0
+  ): string | null {
     const now = performance.now();
-    if (!force && now - this.lastMemeAt < minGapMs) {
+    const effectiveGap = Math.max(minGapMs, AudioEngine.VOICE_MIN_GAP_MS);
+    if (!force && now - this.lastMemeAt < effectiveGap) {
+      return null;
+    }
+    if (!force && progressRatio < 0.35 && consecutiveMisses < 3) {
       return null;
     }
     this.lastMemeAt = now;
-
-    if (!this.muted && this.ctx && this.buffers[key]) {
-      this.playSample(this.buffers[key] as AudioBuffer, 0.86, 1);
-    }
-    return MEME_CAPTIONS[key];
+    const lang = storage.getLang();
+    this.playLocalizedVoice(key, 0.78, 1);
+    return getStrings(lang).memes[key];
   }
 
   /**
-   * Plays the user's trimmed singing mosquito tracks (0..3 -> singer-1..4.mp3)
+   * Plays either the Kannada singing mosquito sprite loop or Hindi singer tracks (singer-1..4.mp3)
    * whenever at least one Singing Mosquito is flying.
    */
   updateSinging(activeSongIndices: number[]): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running' || activeSongIndices.length === 0) {
       this.stopSinging();
+      return;
+    }
+
+    const lang = storage.getLang();
+    if (lang === 'kn' && this.buffers.knPack) {
+      if (this.activeSongIndex === 99) return;
+      this.stopSinging();
+      this.activeSongIndex = 99;
+      this.startSingerSample(this.buffers.knPack, 3.05, 12.6, 0.26);
       return;
     }
 
@@ -259,16 +287,25 @@ class AudioEngine {
     }
   }
 
-  private startSingerSample(buffer: AudioBuffer): void {
+  private startSingerSample(
+    buffer: AudioBuffer,
+    loopStart = 0,
+    loopEnd?: number,
+    volume = 0.42
+  ): void {
     if (!this.ctx) return;
     const gain = this.ctx.createGain();
-    gain.gain.value = 0.48;
+    gain.gain.value = volume;
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = true;
+    if (loopEnd && loopEnd > loopStart) {
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
+    }
     src.connect(gain);
     gain.connect(this.ctx.destination);
-    src.start();
+    src.start(0, loopStart);
     this.singerSampleSource = src;
     this.singerSampleGain = gain;
   }
@@ -321,17 +358,22 @@ class AudioEngine {
       return;
     }
 
-    const singerDuck = this.activeSongIndex !== null ? 0.55 : 1;
+    const voiceDuck = performance.now() < this.voiceDuckUntilMs ? 0.35 : 1;
+    const singerDuck = (this.activeSongIndex !== null ? 0.55 : 1) * voiceDuck;
+
+    if (this.singerSampleGain) {
+      this.singerSampleGain.gain.setTargetAtTime(0.36 * voiceDuck, now, 0.08);
+    }
 
     if (this.buzz1Gain && this.buzz1Source) {
-      const baseVol = Math.min(0.42, 0.1 + activeCount * 0.032 + closestProximity * 0.22) * singerDuck;
+      const baseVol = Math.min(0.34, 0.08 + activeCount * 0.026 + closestProximity * 0.18) * singerDuck;
       this.buzz1Gain.gain.setTargetAtTime(baseVol, now, 0.07);
       this.buzz1Source.playbackRate.setTargetAtTime(0.95 + closestProximity * 0.24, now, 0.08);
     }
 
     if (this.buzz2Gain && this.buzz2Source) {
       const layerVol =
-        (hasFastOrBoss || activeCount >= 3 ? Math.min(0.38, 0.12 + closestProximity * 0.24) : 0) * singerDuck;
+        (hasFastOrBoss || activeCount >= 3 ? Math.min(0.3, 0.1 + closestProximity * 0.2) : 0) * singerDuck;
       this.buzz2Gain.gain.setTargetAtTime(layerVol, now, 0.08);
       this.buzz2Source.playbackRate.setTargetAtTime(hasFastOrBoss ? 1.12 : 1.0, now, 0.08);
     }
@@ -387,19 +429,32 @@ class AudioEngine {
   }
 
   playSleeperOuch(): void {
-    if (this.muted || !this.ctx || !this.buffers.scream) return;
-    this.playSample(this.buffers.scream, 0.72, 0.96 + Math.random() * 0.08);
+    const now = performance.now();
+    if (now - this.lastOuchAt < 2500) return;
+    this.lastOuchAt = now;
+    this.playLocalizedVoice('scream', 0.68, 0.96 + Math.random() * 0.08);
   }
 
-  playMissVoice(allowBaingan: boolean): string {
-    if (allowBaingan && Math.random() < 0.5 && this.buffers.memeBaingan) {
-      this.playSample(this.buffers.memeBaingan, 0.85, 1);
-      return 'Baingan!';
+  /**
+   * Miss voice triggers only rarely and later in a Night (or after 3+ consecutive misses),
+   * preventing repetitive noise during fast shooting.
+   */
+  playMissVoice(allowBaingan: boolean, progressRatio = 0, consecutiveMisses = 0): string | null {
+    const now = performance.now();
+    if (consecutiveMisses < 3 && progressRatio < 0.45) {
+      return null;
     }
-    if (!this.muted && this.ctx && this.buffers.miss) {
-      this.playSample(this.buffers.miss, 0.85, 0.97 + Math.random() * 0.06);
+    if (now - this.lastMemeAt < AudioEngine.VOICE_MIN_GAP_MS) {
+      return null;
     }
-    return 'Arre baap re!';
+    this.lastMemeAt = now;
+    const t = getStrings(storage.getLang());
+    if (allowBaingan && Math.random() < 0.45) {
+      this.playLocalizedVoice('memeBaingan', 0.76, 1);
+      return t.bainganVoiceText;
+    }
+    this.playLocalizedVoice('miss', 0.76, 0.97 + Math.random() * 0.06);
+    return t.missVoiceText;
   }
 
   playPowerUp(kind: PowerUpKind): void {
@@ -445,9 +500,7 @@ class AudioEngine {
   playGameOverAlarm(): void {
     if (this.muted || !this.ctx) return;
     this.stopBuzz();
-    if (this.buffers.scream) {
-      this.playSample(this.buffers.scream, 0.85, 0.9);
-    }
+    this.playLocalizedVoice('scream', 0.8, 0.92);
     const t = this.ctx.currentTime;
     for (let i = 0; i < 4; i++) {
       const start = t + i * 0.14;
@@ -478,6 +531,62 @@ class AudioEngine {
     gain.connect(this.ctx.destination);
     osc.start(t);
     osc.stop(t + 0.055);
+  }
+
+  private playLocalizedVoice(
+    key: MemeClipKey | 'scream' | 'miss',
+    volume: number,
+    playbackRate = 1
+  ): void {
+    if (this.muted || !this.ctx) return;
+    if (storage.getLang() === 'kn' && this.buffers.knPack) {
+      const sprite = KN_SPRITES[key];
+      this.playVoiceClip(this.buffers.knPack, volume, playbackRate, sprite.offset, sprite.duration);
+      return;
+    }
+    const buf = this.buffers[key];
+    if (buf) {
+      this.playVoiceClip(buf, volume, playbackRate);
+    }
+  }
+
+  private playVoiceClip(
+    buffer: AudioBuffer,
+    volume: number,
+    playbackRate = 1,
+    offset = 0,
+    duration?: number
+  ): void {
+    if (!this.ctx) return;
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+      } catch {
+        // Ignore already finished
+      }
+      this.activeVoiceSource.disconnect();
+      this.activeVoiceSource = null;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = playbackRate;
+    const gain = this.ctx.createGain();
+    gain.gain.value = volume;
+    src.connect(gain);
+    gain.connect(this.ctx.destination);
+    const playDurMs = Math.round((duration ?? buffer.duration) * 1000);
+    this.voiceDuckUntilMs = performance.now() + Math.min(2600, playDurMs);
+    this.activeVoiceSource = src;
+    src.onended = () => {
+      if (this.activeVoiceSource === src) {
+        this.activeVoiceSource = null;
+      }
+    };
+    if (typeof duration === 'number') {
+      src.start(0, offset, duration);
+    } else {
+      src.start(0, offset);
+    }
   }
 
   private playSample(buffer: AudioBuffer, volume: number, playbackRate = 1): void {
