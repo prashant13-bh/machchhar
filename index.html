@@ -65,6 +65,8 @@
         <div class="top-utility">
           <span id="top-coins-pill" class="top-stat-pill">0 Coins</span>
           <span id="top-best-pill" class="top-stat-pill">Best 0</span>
+          <button id="desktop-lang-btn" class="top-icon-btn" type="button" title="Switch Language">ಕನ್ನಡ / HI</button>
+          <button id="desktop-profile-btn" class="top-icon-btn" type="button" title="Profile &amp; Armory">Profile</button>
           <button id="desktop-theme-btn" class="top-icon-btn" type="button" title="Toggle Theme">Dark</button>
           <button id="desktop-fullscreen-btn" class="top-icon-btn" type="button" title="Fullscreen (F)">Full</button>
         </div>
@@ -73,6 +75,7 @@
       <div id="desktop-shell">
         <main id="stage-frame">
           <canvas id="game-canvas"></canvas>
+          <canvas id="runner-canvas" class="hidden"></canvas>
           <div id="ui-overlay"></div>
           <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite"></div>
         </main>
@@ -80,8 +83,8 @@
 
       <footer id="desktop-bottombar" class="desktop-bar desktop-footer">
         <div class="controls-strip">
-          <span><kbd>Mouse</kbd> / <kbd>A</kbd><kbd>D</kbd> Aim</span>
-          <span><kbd>Click</kbd> / <kbd>Space</kbd> Shoot</span>
+          <span><kbd>Mouse</kbd> / <kbd>A</kbd><kbd>D</kbd> Aim or 3D Steer</span>
+          <span><kbd>Click</kbd> / <kbd>Space</kbd> Shoot or ⚡ Bat Swing</span>
           <span><kbd>R</kbd> Reload</span>
           <span><kbd>P</kbd> Pause</span>
           <span><kbd>M</kbd> Sound</span>

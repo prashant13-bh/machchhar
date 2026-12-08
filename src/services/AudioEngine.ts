@@ -66,11 +66,12 @@ class AudioEngine {
   private singerSampleGain: GainNode | null = null;
 
   private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private voiceCompressor: DynamicsCompressorNode | null = null;
   private voiceDuckUntilMs = 0;
   private lastMemeAt = 0;
   private lastOuchAt = 0;
 
-  private static readonly VOICE_MIN_GAP_MS = 8500;
+  private static readonly VOICE_MIN_GAP_MS = 4500;
 
   isMuted(): boolean {
     return this.muted;
@@ -97,6 +98,14 @@ class AudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -22;
+      comp.knee.value = 12;
+      comp.ratio.value = 10;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.14;
+      comp.connect(this.ctx.destination);
+      this.voiceCompressor = comp;
       void this.preloadClips();
     }
     if (this.ctx.state === 'suspended') {
@@ -225,12 +234,12 @@ class AudioEngine {
     if (!force && now - this.lastMemeAt < effectiveGap) {
       return null;
     }
-    if (!force && progressRatio < 0.35 && consecutiveMisses < 3) {
+    if (!force && progressRatio < 0.2 && consecutiveMisses < 2) {
       return null;
     }
     this.lastMemeAt = now;
     const lang = storage.getLang();
-    this.playLocalizedVoice(key, 0.78, 1);
+    this.playLocalizedVoice(key, 0.95, 1);
     return getStrings(lang).memes[key];
   }
 
@@ -249,7 +258,7 @@ class AudioEngine {
       if (this.activeSongIndex === 99) return;
       this.stopSinging();
       this.activeSongIndex = 99;
-      this.startSingerSample(this.buffers.knPack, 3.05, 12.6, 0.26);
+      this.startSingerSample(this.buffers.knPack, 3.05, 12.6, 0.44);
       return;
     }
 
@@ -358,22 +367,23 @@ class AudioEngine {
       return;
     }
 
-    const voiceDuck = performance.now() < this.voiceDuckUntilMs ? 0.35 : 1;
-    const singerDuck = (this.activeSongIndex !== null ? 0.55 : 1) * voiceDuck;
+    const voiceDuck = performance.now() < this.voiceDuckUntilMs ? 0.12 : 1;
+    const singerDuck = (this.activeSongIndex !== null ? 0.52 : 1) * voiceDuck;
 
     if (this.singerSampleGain) {
-      this.singerSampleGain.gain.setTargetAtTime(0.36 * voiceDuck, now, 0.08);
+      const targetGain = this.activeSongIndex === 99 ? 0.44 : 0.32;
+      this.singerSampleGain.gain.setTargetAtTime(targetGain * voiceDuck, now, 0.08);
     }
 
     if (this.buzz1Gain && this.buzz1Source) {
-      const baseVol = Math.min(0.34, 0.08 + activeCount * 0.026 + closestProximity * 0.18) * singerDuck;
+      const baseVol = Math.min(0.26, 0.06 + activeCount * 0.02 + closestProximity * 0.14) * singerDuck;
       this.buzz1Gain.gain.setTargetAtTime(baseVol, now, 0.07);
       this.buzz1Source.playbackRate.setTargetAtTime(0.95 + closestProximity * 0.24, now, 0.08);
     }
 
     if (this.buzz2Gain && this.buzz2Source) {
       const layerVol =
-        (hasFastOrBoss || activeCount >= 3 ? Math.min(0.3, 0.1 + closestProximity * 0.2) : 0) * singerDuck;
+        (hasFastOrBoss || activeCount >= 3 ? Math.min(0.22, 0.08 + closestProximity * 0.15) : 0) * singerDuck;
       this.buzz2Gain.gain.setTargetAtTime(layerVol, now, 0.08);
       this.buzz2Source.playbackRate.setTargetAtTime(hasFastOrBoss ? 1.12 : 1.0, now, 0.08);
     }
@@ -392,7 +402,7 @@ class AudioEngine {
     if (this.muted || !this.ctx) return;
 
     if (this.buffers.gunshot) {
-      this.playSample(this.buffers.gunshot, 0.65, zapMode ? 1.24 : 0.94 + Math.random() * 0.14);
+      this.playSample(this.buffers.gunshot, 0.42, zapMode ? 1.24 : 0.94 + Math.random() * 0.14);
     }
 
     const t = this.ctx.currentTime;
@@ -441,7 +451,7 @@ class AudioEngine {
    */
   playMissVoice(allowBaingan: boolean, progressRatio = 0, consecutiveMisses = 0): string | null {
     const now = performance.now();
-    if (consecutiveMisses < 3 && progressRatio < 0.45) {
+    if (consecutiveMisses < 2 && progressRatio < 0.28) {
       return null;
     }
     if (now - this.lastMemeAt < AudioEngine.VOICE_MIN_GAP_MS) {
@@ -450,11 +460,28 @@ class AudioEngine {
     this.lastMemeAt = now;
     const t = getStrings(storage.getLang());
     if (allowBaingan && Math.random() < 0.45) {
-      this.playLocalizedVoice('memeBaingan', 0.76, 1);
+      this.playLocalizedVoice('memeBaingan', 0.95, 1);
       return t.bainganVoiceText;
     }
-    this.playLocalizedVoice('miss', 0.76, 0.97 + Math.random() * 0.06);
+    this.playLocalizedVoice('miss', 0.95, 0.97 + Math.random() * 0.06);
     return t.missVoiceText;
+  }
+
+  playElectricBatZap(combo = 1, isShockwave = false): void {
+    if (this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isShockwave ? 'sawtooth' : 'square';
+    const base = isShockwave ? 980 : 620 + Math.min(combo, 10) * 45;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(160, t + (isShockwave ? 0.28 : 0.11));
+    gain.gain.setValueAtTime(isShockwave ? 0.24 : 0.15, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (isShockwave ? 0.29 : 0.12));
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + (isShockwave ? 0.3 : 0.13));
   }
 
   playPowerUp(kind: PowerUpKind): void {
@@ -541,12 +568,13 @@ class AudioEngine {
     if (this.muted || !this.ctx) return;
     if (storage.getLang() === 'kn' && this.buffers.knPack) {
       const sprite = KN_SPRITES[key];
-      this.playVoiceClip(this.buffers.knPack, volume, playbackRate, sprite.offset, sprite.duration);
+      const boosted = Math.min(3.0, volume * 2.6);
+      this.playVoiceClip(this.buffers.knPack, boosted, playbackRate, sprite.offset, sprite.duration);
       return;
     }
     const buf = this.buffers[key];
     if (buf) {
-      this.playVoiceClip(buf, volume, playbackRate);
+      this.playVoiceClip(buf, Math.min(1.4, volume * 1.25), playbackRate);
     }
   }
 
@@ -573,7 +601,7 @@ class AudioEngine {
     const gain = this.ctx.createGain();
     gain.gain.value = volume;
     src.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.voiceCompressor ?? this.ctx.destination);
     const playDurMs = Math.round((duration ?? buffer.duration) * 1000);
     this.voiceDuckUntilMs = performance.now() + Math.min(2600, playDurMs);
     this.activeVoiceSource = src;

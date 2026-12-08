@@ -71,9 +71,11 @@ import {
   resolveDefaultTheme,
 } from '../src/engine/GameRules';
 import { getStrings } from '../src/config/i18n';
+import { AD_CONFIG, getActiveAndroidAdIds } from '../src/config/ads';
 import { getLevelConfig, getNightTheme, TOTAL_CAMPAIGN_LEVELS } from '../src/config/levels';
 import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService } from '../src/services/Storage';
 import { GameEngine } from '../src/engine/GameEngine';
+import { Runner3DEngine } from '../src/engine/Runner3DEngine';
 
 function createMockCanvas() {
   const grad = { addColorStop: () => {} };
@@ -587,9 +589,9 @@ test('GameEngine: strict aim-only hit detection, side miss, and finite level bul
     },
   });
 
-  engine.startCampaignLevel(1); // Night 1: 13 bullets
-  assert.equal(lastHud?.totalBullets, 13);
-  assert.equal(lastHud?.bulletsRemaining, 13);
+  engine.startCampaignLevel(1); // Night 1: 14 Par Shots
+  assert.equal(lastHud?.totalBullets, 14);
+  assert.equal(lastHud?.bulletsRemaining, 14);
 
   const internal = engine as unknown as {
     mosquitoes: Array<Record<string, unknown>>;
@@ -624,23 +626,55 @@ test('GameEngine: strict aim-only hit detection, side miss, and finite level bul
   // Shooting 38px to the side of (200, 260) MUST MISS (do NOT hit side)
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 238, clientY: 260 });
   assert.equal(internal.mosquitoes.length, 1, 'Side shot must miss cleanly');
-  assert.equal(lastHud?.bulletsRemaining, 12);
+  assert.equal(lastHud?.bulletsRemaining, 13);
 
   // Shooting directly on target (200, 260) hits cleanly
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 260 });
   assert.equal(internal.mosquitoes.length, 0, 'Direct aimed shot kills target');
-  assert.equal(lastHud?.bulletsRemaining, 11);
+  assert.equal(lastHud?.bulletsRemaining, 12);
 
-  // Depleting all remaining 11 bullets triggers Out of Bullets loss
-  for (let i = 0; i < 11; i++) {
-    internal.reloadMs = 0; // simulate finished clip reload timer
+  // Depleting all Par Shots auto-reloads seamlessly instead of frustrating instant Out-of-Bullets Game Over
+  for (let i = 0; i < 12; i++) {
+    internal.reloadMs = 0;
     internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
   }
-  assert.equal(engine.getPhase(), 'game_over');
-  assert.equal(lastSummary?.loseReason, 'ammo');
-  assert.equal(lastSummary?.bulletsLeft, 0);
+  assert.equal(engine.getPhase(), 'playing');
+  assert.equal(lastSummary, undefined);
 
   engine.destroy();
+});
+
+test('Levels & Runner3DEngine: 3D Electric Bat Chase assigned to Nights 2, 4, 6, 9 and lifecycle safe', () => {
+  memStorage.clear();
+  for (const id of [2, 4, 6, 9]) {
+    assert.equal(getLevelConfig(id).playStyle, 'runner3d', `Night ${id} should use 3D Electric Bat Chase`);
+  }
+  for (const id of [1, 3, 5, 7, 8, 10]) {
+    assert.equal(getLevelConfig(id).playStyle, 'sniper', `Night ${id} should use Bedroom Sniper`);
+  }
+
+  let lastHud: { playStyle?: string; levelId: number } | undefined;
+  const canvas = createMockCanvas();
+  const runner = new Runner3DEngine(canvas, {
+    onPhaseChange: () => {},
+    onHudUpdate: (hud) => {
+      lastHud = { playStyle: hud.playStyle, levelId: hud.levelId };
+    },
+  });
+
+  runner.startCampaignLevel(2);
+  assert.equal(runner.getPhase(), 'playing');
+  assert.equal(lastHud?.playStyle, 'runner3d');
+  assert.equal(lastHud?.levelId, 2);
+
+  runner.swingElectricBat();
+  runner.pause();
+  assert.equal(runner.getPhase(), 'paused');
+  runner.resume();
+  assert.equal(runner.getPhase(), 'playing');
+  runner.returnToMenu();
+  assert.equal(runner.getPhase(), 'menu');
+  runner.destroy();
 });
 
 test('i18n & StorageService: defaults to Kannada, toggles Hindi cleanly, and exposes localized strings', () => {
@@ -655,4 +689,13 @@ test('i18n & StorageService: defaults to Kannada, toggles Hindi cleanly, and exp
   const reloaded = new StorageService();
   assert.equal(reloaded.getLang(), 'hi');
   assert.equal(reloaded.toggleLang(), 'kn');
+});
+
+test('AD_CONFIG: active Android production AdMob IDs are wired correctly', () => {
+  assert.equal(AD_CONFIG.useTestAds, false);
+  const ids = getActiveAndroidAdIds();
+  assert.equal(ids.banner, 'ca-app-pub-4294909088049855/7667641872');
+  assert.equal(ids.bannerSecondary, 'ca-app-pub-4294909088049855/1181284258');
+  assert.equal(ids.interstitial, 'ca-app-pub-4294909088049855/8868202580');
+  assert.equal(ids.nativeAdvanced, 'ca-app-pub-4294909088049855/7962315022');
 });

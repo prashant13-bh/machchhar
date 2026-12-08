@@ -312,7 +312,7 @@ async function main() {
     await sleep(100);
     assert.equal(await evalJs(cdp, `document.documentElement.dataset.theme`), 'dark');
 
-    // 5. Verify gameplay flow: Play -> HUD progress bar -> Pause -> Resume -> Menu
+    // 5. Verify gameplay flow: 2D Sniper + 3D Electric Bat Chase -> Pause -> Menu
     await evalJs(cdp, `document.getElementById('play-btn').click()`);
     await sleep(250);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-score'))`), true);
@@ -324,7 +324,21 @@ async function main() {
     await sleep(150);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('play-btn'))`), true);
 
-    // 6. Verify Desktop (1280x800) fresh session defaults to Light theme & topbar toggle works
+    // 5b. Launch 1-tap 3D Electric Bat Chase from hero button
+    await evalJs(cdp, `document.getElementById('play-3d-btn').click()`);
+    await sleep(260);
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('runner-canvas').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hud-bat-btn').classList.contains('hidden')`), true);
+    await evalJs(cdp, `document.getElementById('hud-bat-btn').click()`);
+    await sleep(100);
+    await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
+    await sleep(120);
+    await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
+    await sleep(150);
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), false);
+
+    // 6. Verify Desktop (1280x800) wide theater layout, light theme & language switch
     await evalJs(cdp, `localStorage.clear()`);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
@@ -340,6 +354,8 @@ async function main() {
         theme: document.documentElement.dataset.theme,
         bodyBg: getComputedStyle(document.body).backgroundColor,
         topBtnText: document.getElementById('desktop-theme-btn')?.textContent?.trim(),
+        langBtnExists: Boolean(document.getElementById('desktop-lang-btn')),
+        stageWidth: Math.round(document.getElementById('stage-frame').getBoundingClientRect().width),
         cardBg: getComputedStyle(document.querySelector('.card')).backgroundColor,
       }))()`
     );
@@ -347,6 +363,8 @@ async function main() {
     assert.equal(desktopState.bodyBg, 'rgb(246, 243, 234)');
     assert.equal(desktopState.cardBg, 'rgb(255, 253, 248)');
     assert.equal(desktopState.topBtnText, 'Dark');
+    assert.equal(desktopState.langBtnExists, true);
+    assert.ok(desktopState.stageWidth >= 700, `Expected wide Desktop stage >= 700px, got ${desktopState.stageWidth}`);
 
     await evalJs(cdp, `document.getElementById('desktop-theme-btn').click()`);
     await sleep(100);

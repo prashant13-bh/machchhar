@@ -38,10 +38,10 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme.NoActionBar" />
 
-        <!-- Google AdMob App ID (Currently using Google's official Test App ID; replace with your real ID before Play Store release) -->
+        <!-- Google AdMob App ID -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
+            android:value="ca-app-pub-4294909088049855~5765433077" />
 
         <!-- Google Play Games Services v2 Project ID -->
         <meta-data

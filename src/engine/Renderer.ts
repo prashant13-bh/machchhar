@@ -1200,7 +1200,7 @@ export class CartoonRenderer {
   ): void {
     const emergencyOn = (props?.emergencyLightMs ?? 0) > 0;
     ctx.save();
-    ctx.fillStyle = emergencyOn ? 'rgba(4, 7, 18, 0.34)' : 'rgba(3, 6, 16, 0.91)';
+    ctx.fillStyle = emergencyOn ? 'rgba(4, 7, 18, 0.25)' : 'rgba(3, 6, 16, 0.58)';
     ctx.beginPath();
     ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     // Cut out flashlight cone from Uncle's gun using even-odd fill rule!

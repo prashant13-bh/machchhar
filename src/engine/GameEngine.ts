@@ -74,7 +74,7 @@ export interface EngineCallbacks {
 }
 
 const CLIP_SIZE = 6;
-const RELOAD_DURATION_MS = 620;
+const RELOAD_DURATION_MS = 450;
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
@@ -440,8 +440,7 @@ export class GameEngine {
       this.phase !== 'playing' ||
       this.racketMs > 0 ||
       this.reloadMs > 0 ||
-      this.ammo >= CLIP_SIZE ||
-      this.bulletsRemaining <= this.ammo
+      this.ammo >= CLIP_SIZE
     ) {
       return;
     }
@@ -505,7 +504,7 @@ export class GameEngine {
   }
 
   private getRayTolerance(isZap: boolean): number {
-    return isZap ? 6 : 1;
+    return isZap ? 8 : 3;
   }
 
   private hasTargetNear(wx: number, wy: number, pad = 1): boolean {
@@ -650,11 +649,6 @@ export class GameEngine {
   private fireShot(cursorX: number, cursorY: number, rayEndX: number, rayEndY: number): void {
     const isZap = this.racketMs > 0;
 
-    if (!isZap && this.bulletsRemaining <= 0) {
-      this.triggerGameOver('ammo');
-      return;
-    }
-
     // 6-shot reload gate (bypassed when Zap Ammo is active!)
     if (!isZap && this.reloadMs > 0) {
       audioEngine.playReloadClick(false);
@@ -665,7 +659,7 @@ export class GameEngine {
     if (!isZap) {
       this.bulletsRemaining = Math.max(0, this.bulletsRemaining - 1);
       this.ammo = Math.max(0, this.ammo - 1);
-      if (this.ammo <= 0 && this.bulletsRemaining > 0) {
+      if (this.ammo <= 0) {
         this.reloadMs = RELOAD_DURATION_MS;
         audioEngine.playReloadClick(false);
         this.addFloatingText(this.sleeper.gunPivotX, this.sleeper.gunPivotY - 26, '🔄 RELOADING...', '#38bdf8', 0.95);
@@ -815,9 +809,6 @@ export class GameEngine {
       }
       this.emitHud();
       this.checkLevelCompletion();
-      if (this.phase === 'playing' && !isZap && this.bulletsRemaining <= 0) {
-        this.triggerGameOver('ammo');
-      }
       return;
     }
 
@@ -833,18 +824,12 @@ export class GameEngine {
       this.sleeper.speechBubble = { text: t.geckoSpeechText, lifeMs: 1400 };
       this.addFloatingText(this.gecko.x, this.gecko.y - 24, t.geckoFriendlyFireText, '#fb7185', 1.05);
       this.emitHud();
-      if (this.phase === 'playing' && !isZap && this.bulletsRemaining <= 0) {
-        this.triggerGameOver('ammo');
-      }
       return;
     }
 
     // 2c. Interactive Bedroom Props (Fan / Alarm Clock / Lamp Easter Eggs)
     if (this.tryTriggerInteractiveProp(cursorX, cursorY, muzzleX, muzzleY, roomEnd.x, roomEnd.y, isZap, skinId)) {
       this.emitHud();
-      if (this.phase === 'playing' && !isZap && this.bulletsRemaining <= 0) {
-        this.triggerGameOver('ammo');
-      }
       return;
     }
 
@@ -862,9 +847,9 @@ export class GameEngine {
       skinId,
     });
     audioEngine.playGunshot(false, 0, isZap);
-    const missBubble = audioEngine.playMissVoice(this.level.id >= 3, this.getProgressRatio(), this.consecutiveMisses);
+    const missBubble = audioEngine.playMissVoice(this.level.id >= 2, this.getProgressRatio(), this.consecutiveMisses);
     if (missBubble) {
-      this.sleeper.speechBubble = { text: missBubble, lifeMs: 1050 };
+      this.sleeper.speechBubble = { text: missBubble, lifeMs: 1250 };
     }
     this.impacts.push({
       x: cursorX,
@@ -877,9 +862,6 @@ export class GameEngine {
       isZap,
     });
     this.emitHud();
-    if (this.phase === 'playing' && !isZap && this.bulletsRemaining <= 0) {
-      this.triggerGameOver('ammo');
-    }
   }
 
   private pointHitsCircle(
@@ -1067,9 +1049,11 @@ export class GameEngine {
   private triggerLevelClear(): void {
     this.phase = 'level_clear';
     this.pointerDownActive = false;
+    this.keysHeld = { left: false, right: false };
     this.sleeper.isAiming = false;
     this.mosquitoes = [];
     this.powerUps = [];
+    audioEngine.stopBuzz();
     audioEngine.playLevelClear();
     nativeBridge.haptic('clear');
 
@@ -1112,8 +1096,10 @@ export class GameEngine {
   private triggerGameOver(loseReason: 'bites' | 'ammo' = 'bites'): void {
     this.phase = 'game_over';
     this.pointerDownActive = false;
+    this.keysHeld = { left: false, right: false };
     this.sleeper.isAiming = false;
     this.sleeper.mood = 'awake';
+    audioEngine.stopBuzz();
     audioEngine.playGameOverAlarm();
     const panic = audioEngine.playMeme('memeBachaLo', true);
     if (panic) this.sleeper.speechBubble = { text: panic, lifeMs: 1600 };
@@ -1305,7 +1291,7 @@ export class GameEngine {
     if (this.reloadMs > 0) {
       this.reloadMs = Math.max(0, this.reloadMs - dtMs);
       if (this.reloadMs === 0) {
-        this.ammo = Math.min(CLIP_SIZE, this.bulletsRemaining);
+        this.ammo = CLIP_SIZE;
         audioEngine.playReloadClick(true);
       }
     }
@@ -1518,11 +1504,7 @@ export class GameEngine {
             maxLifeMs: 950,
             fromBass: true,
           });
-          // Bass Drop jams reload & forces nearby flying bugs to dive!
-          if (this.racketMs <= 0) {
-            this.reloadMs = Math.max(this.reloadMs, 850);
-          }
-          this.sleeper.shakeTimerMs = Math.max(this.sleeper.shakeTimerMs, 180);
+          this.sleeper.shakeTimerMs = Math.max(this.sleeper.shakeTimerMs, 140);
           let enraged = 0;
           for (const ally of this.mosquitoes) {
             if (ally.id !== m.id && ally.state === 'flying' && ally.kind !== 'boss' && ally.kind !== 'guard' && !ally.isDecoy && enraged < 2) {
@@ -1532,7 +1514,7 @@ export class GameEngine {
               enraged++;
             }
           }
-          this.addFloatingText(m.x, Math.max(95, m.y - 26), '🔊 BASS JAM! SNIPE DJ!', '#f472b6', 0.96);
+          this.addFloatingText(m.x, Math.max(95, m.y - 26), '🔊 MIC CHECK! +300 BONUS', '#f472b6', 0.96);
         }
       }
 
@@ -1793,16 +1775,16 @@ export class GameEngine {
       MosquitoKind,
       { radius: number; hitRadius: number; hp: number; speed: number; points: number; wobbleFreq: number }
     > = {
-      normal: { radius: 18, hitRadius: 19, hp: 1, speed: 120 * sm, points: 100, wobbleFreq: 5.5 },
-      ninja: { radius: 14, hitRadius: 15, hp: 1, speed: 185 * sm, points: 150, wobbleFreq: 9.5 },
-      tank: { radius: 24, hitRadius: 25, hp: 2, speed: 92 * sm, points: 250, wobbleFreq: 3.5 },
-      singer: { radius: 20, hitRadius: 21, hp: 1, speed: 112 * sm, points: 300, wobbleFreq: 6.5 },
-      splitter: { radius: 21, hitRadius: 22, hp: 1, speed: 108 * sm, points: 220, wobbleFreq: 6 },
-      mini: { radius: 11, hitRadius: 13, hp: 1, speed: 170 * sm, points: 90, wobbleFreq: 10 },
-      guard: { radius: 16, hitRadius: 17, hp: 1, speed: 120 * sm, points: 160, wobbleFreq: 4 },
+      normal: { radius: 18, hitRadius: 21, hp: 1, speed: 120 * sm, points: 100, wobbleFreq: 5.5 },
+      ninja: { radius: 14, hitRadius: 17, hp: 1, speed: 185 * sm, points: 150, wobbleFreq: 9.5 },
+      tank: { radius: 24, hitRadius: 26, hp: 2, speed: 92 * sm, points: 250, wobbleFreq: 3.5 },
+      singer: { radius: 20, hitRadius: 22, hp: 1, speed: 112 * sm, points: 300, wobbleFreq: 6.5 },
+      splitter: { radius: 21, hitRadius: 23, hp: 1, speed: 108 * sm, points: 220, wobbleFreq: 6 },
+      mini: { radius: 11, hitRadius: 15, hp: 1, speed: 170 * sm, points: 90, wobbleFreq: 10 },
+      guard: { radius: 16, hitRadius: 18, hp: 1, speed: 120 * sm, points: 160, wobbleFreq: 4 },
       boss: {
         radius: 36,
-        hitRadius: 36,
+        hitRadius: 38,
         hp: this.level.mechanic === 'emperor_boss' ? 8 : 6,
         speed: 108 * sm,
         points: 1000,

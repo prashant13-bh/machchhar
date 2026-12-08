@@ -1,29 +1,34 @@
 export interface AdUnitSet {
   banner: string;
+  bannerSecondary?: string;
   interstitial: string;
+  nativeAdvanced?: string;
   rewarded: string;
 }
 
 export const AD_CONFIG = {
   /**
-   * IMPORTANT: Keep `useTestAds: true` during development & testing to avoid
-   * Google AdMob policy violations. Set to `false` only after replacing
-   * `androidProdIds` below with your real AdMob Unit IDs from admob.google.com.
+   * Live production AdMob IDs active (`useTestAds: false`).
+   * Toggle to `true` during local emulator/device debugging with Google test ads.
    */
-  useTestAds: true,
+  useTestAds: false,
 
   /** Google's official AdMob test IDs */
   androidTestIds: {
     banner: 'ca-app-pub-3940256099942544/6300978111',
+    bannerSecondary: 'ca-app-pub-3940256099942544/6300978111',
     interstitial: 'ca-app-pub-3940256099942544/1033173712',
+    nativeAdvanced: 'ca-app-pub-3940256099942544/2247696110',
     rewarded: 'ca-app-pub-3940256099942544/5224354917',
   } satisfies AdUnitSet,
 
-  /** Replace these with your live AdMob Unit IDs before Play Store release */
+  /** Live AdMob Unit IDs from admob.google.com (App ID: ca-app-pub-4294909088049855~5765433077) */
   androidProdIds: {
-    banner: 'ca-app-pub-XXXXXXXXXXXXXXXX/1111111111',
-    interstitial: 'ca-app-pub-XXXXXXXXXXXXXXXX/2222222222',
-    rewarded: 'ca-app-pub-XXXXXXXXXXXXXXXX/3333333333',
+    banner: 'ca-app-pub-4294909088049855/7667641872', // Unit "1" (Banner - Main Menu)
+    bannerSecondary: 'ca-app-pub-4294909088049855/1181284258', // Unit "Gulla" (Banner - Pause / Results)
+    interstitial: 'ca-app-pub-4294909088049855/8868202580', // Unit "Gilli" (Interstitial)
+    nativeAdvanced: 'ca-app-pub-4294909088049855/7962315022', // Unit "Billi" (Native advanced)
+    rewarded: '', // Create a Rewarded Ad unit in AdMob & paste ID here to enable rewarded video ads
   } satisfies AdUnitSet,
 
   /** Minimum milliseconds between interstitial ads so players are never spammed */

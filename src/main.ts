@@ -1,5 +1,6 @@
 import './style.css';
 import { GameEngine } from './engine/GameEngine';
+import { Runner3DEngine } from './engine/Runner3DEngine';
 import { adManager } from './services/AdManager';
 import { audioEngine } from './services/AudioEngine';
 import { nativeBridge } from './services/NativeBridge';
@@ -54,6 +55,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  const runnerCanvas = document.getElementById('runner-canvas') as HTMLCanvasElement | null;
   const overlay = document.getElementById('ui-overlay');
 
   if (!canvas || !overlay) {
@@ -62,27 +64,47 @@ async function bootstrap(): Promise<void> {
 
   let ui!: UIController;
   let engine!: GameEngine;
+  let runner3d: Runner3DEngine | undefined;
 
   await runBootLoader(async (setProgress) => {
     await audioEngine.preloadAssets((ratio) => {
       setProgress(15 + ratio * 65, ratio < 1 ? 'Loading soundboard & buzzers...' : 'Initializing AdMob...');
     });
     await adManager.init();
-    setProgress(92, 'Setting up bedroom stage...');
+    setProgress(92, 'Setting up 2D & 3D bedroom arena...');
 
-    engine = new GameEngine(canvas, {
-      onPhaseChange: (phase, summary) => ui.handlePhaseChange(phase, summary),
-      onHudUpdate: (hud) => ui.updateHud(hud),
-      onAchievementUnlock: (badge) => ui.showAchievementToast(badge),
-    });
+    const callbacks = {
+      onPhaseChange: (phase: Parameters<UIController['handlePhaseChange']>[0], summary?: Parameters<UIController['handlePhaseChange']>[1]) =>
+        ui.handlePhaseChange(phase, summary),
+      onHudUpdate: (hud: Parameters<UIController['updateHud']>[0]) => ui.updateHud(hud),
+      onAchievementUnlock: (badge: Parameters<UIController['showAchievementToast']>[0]) =>
+        ui.showAchievementToast(badge),
+    };
 
-    ui = new UIController(overlay, engine);
+    engine = new GameEngine(canvas, callbacks);
+    if (runnerCanvas) {
+      runner3d = new Runner3DEngine(runnerCanvas, callbacks);
+    }
+
+    ui = new UIController(overlay, engine, runner3d);
+
+    const stage = document.getElementById('stage-frame');
+    if (stage && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        engine.resize();
+        runner3d?.resize();
+      }).observe(stage);
+    }
   });
 
   // Pause safely if user switches tabs / minimizes app
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && engine.getPhase() === 'playing') {
+    if (!document.hidden) return;
+    if (engine.getPhase() === 'playing') {
       engine.pause();
+    }
+    if (runner3d && runner3d.getPhase() === 'playing') {
+      runner3d.pause();
     }
   });
 }

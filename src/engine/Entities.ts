@@ -168,6 +168,9 @@ export interface SleeperState {
 
 export interface HudSnapshot {
   mode: 'campaign' | 'endless';
+  playStyle?: 'sniper' | 'runner3d';
+  shockwavePct?: number;
+  chaserAlert?: boolean;
   levelId: number;
   levelName: string;
   score: number;

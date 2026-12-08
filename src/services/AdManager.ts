@@ -16,6 +16,7 @@ import { AD_CONFIG, getActiveAndroidAdIds } from '../config/ads';
 class AdManager {
   private initialized = false;
   private bannerVisible = false;
+  private activeBannerSlot: 'primary' | 'secondary' | null = null;
   private lastInterstitialAt = 0;
   private readonly isNative = Capacitor.isNativePlatform();
 
@@ -49,16 +50,24 @@ class AdManager {
     document.documentElement.style.setProperty('--ad-banner-height', `${reserved}px`);
   }
 
-  async showBanner(): Promise<void> {
-    if (this.bannerVisible) return;
+  async showBanner(slotKind: 'primary' | 'secondary' = 'primary'): Promise<void> {
+    if (this.bannerVisible && this.activeBannerSlot === slotKind) return;
+
+    const switchingSlot = this.activeBannerSlot !== null && this.activeBannerSlot !== slotKind;
     this.bannerVisible = true;
+    this.activeBannerSlot = slotKind;
 
     if (this.isNative) {
       this.setBannerOffset(76);
       try {
         const ids = getActiveAndroidAdIds();
+        const adId = slotKind === 'secondary' && ids.bannerSecondary ? ids.bannerSecondary : ids.banner;
+        if (!adId) return;
+        if (switchingSlot) {
+          await AdMob.removeBanner().catch(() => {});
+        }
         await AdMob.showBanner({
-          adId: ids.banner,
+          adId,
           adSize: BannerAdSize.BANNER,
           position: BannerAdPosition.BOTTOM_CENTER,
           margin: 0,
@@ -117,9 +126,10 @@ class AdManager {
     this.lastInterstitialAt = now;
 
     if (this.isNative) {
+      const ids = getActiveAndroidAdIds();
+      if (!ids.interstitial) return;
       const handles: Array<{ remove: () => Promise<void> }> = [];
       try {
-        const ids = getActiveAndroidAdIds();
         await AdMob.prepareInterstitial({
           adId: ids.interstitial,
           isTesting: AD_CONFIG.useTestAds,
@@ -158,11 +168,20 @@ class AdManager {
     }
   }
 
+  hasRewardedAd(): boolean {
+    if (!this.isNative) return Boolean(AD_CONFIG.web.simulateRewardedInDemo);
+    return Boolean(getActiveAndroidAdIds().rewarded);
+  }
+
   async showRewardedAd(rewardLabel: string): Promise<boolean> {
     if (this.isNative) {
+      const ids = getActiveAndroidAdIds();
+      if (!ids.rewarded) {
+        console.warn('[AdManager] Rewarded ad skipped: no Rewarded Ad Unit ID configured yet.');
+        return false;
+      }
       const handles: Array<{ remove: () => Promise<void> }> = [];
       try {
-        const ids = getActiveAndroidAdIds();
         await AdMob.prepareRewardVideoAd({
           adId: ids.rewarded,
           isTesting: AD_CONFIG.useTestAds,
