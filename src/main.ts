@@ -97,14 +97,22 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Pause safely if user switches tabs / minimizes app
+  // Pause safely and suspend background loops/audio if user switches tabs or minimizes app
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
-    if (engine.getPhase() === 'playing') {
-      engine.pause();
-    }
-    if (runner3d && runner3d.getPhase() === 'playing') {
-      runner3d.pause();
+    audioEngine.handleVisibility(document.hidden);
+    if (document.hidden) {
+      if (engine.getPhase() === 'playing') {
+        engine.pause();
+      }
+      if (runner3d && runner3d.getPhase() === 'playing') {
+        runner3d.pause();
+      }
+      engine.setSuspended(true);
+      runner3d?.setSuspended(true);
+    } else {
+      const is3d = document.body.classList.contains('mode-3d');
+      engine.setSuspended(is3d);
+      runner3d?.setSuspended(!is3d);
     }
   });
 }

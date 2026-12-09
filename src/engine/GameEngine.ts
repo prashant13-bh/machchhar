@@ -50,6 +50,7 @@ export interface StartRunOptions {
 
 export interface RunSummary {
   mode: 'campaign' | 'endless';
+  playStyle?: 'sniper' | 'runner3d';
   levelId: number;
   levelName: string;
   score: number;
@@ -88,6 +89,8 @@ export class GameEngine {
   private dda: DdaModifiers = storage.computeDdaModifiers(1);
 
   private rafId = 0;
+  private suspended = false;
+  private activePointerId: number | null = null;
   private lastFrameAt = 0;
   private elapsedSec = 0;
   private hudSyncTimer = 0;
@@ -209,6 +212,23 @@ export class GameEngine {
 
   getPhase(): GamePhase {
     return this.phase;
+  }
+
+  setSuspended(suspended: boolean): void {
+    if (this.suspended === suspended) return;
+    this.suspended = suspended;
+    if (suspended) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.pointerDownActive = false;
+      this.activePointerId = null;
+      this.keysHeld = { left: false, right: false };
+    } else if (!this.rafId) {
+      this.lastFrameAt = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   }
 
   startCampaignLevel(levelId: number, options?: StartRunOptions): void {
@@ -397,6 +417,7 @@ export class GameEngine {
     window.addEventListener('pointerup', (e) => this.handlePointerUp(e));
     window.addEventListener('pointercancel', () => {
       this.pointerDownActive = false;
+      this.activePointerId = null;
       this.sleeper.isAiming = false;
     });
     this.canvas.addEventListener('pointerleave', () => {
@@ -430,6 +451,8 @@ export class GameEngine {
     });
 
     window.addEventListener('blur', () => {
+      this.pointerDownActive = false;
+      this.activePointerId = null;
       this.keysHeld.left = false;
       this.keysHeld.right = false;
     });
@@ -593,15 +616,13 @@ export class GameEngine {
 
   private handlePointerDown(event: PointerEvent): void {
     audioEngine.unlock();
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.suspended) return;
 
     const coords = this.toWorldCoords(event);
     if (!coords) return;
 
     this.updateAimTarget(coords.wx, coords.wy);
 
-    // Zero-latency shot on mouse press; on touch, fire immediately only when tapping directly on a target,
-    // or enter precision drag-aim when pressing empty sky and release to fire cleanly along the beam.
     if (event.pointerType === 'mouse') {
       if (event.button === 0) {
         this.fireShot(this.sleeper.aimX, this.sleeper.aimY, this.sleeper.rayEndX, this.sleeper.rayEndY);
@@ -612,17 +633,22 @@ export class GameEngine {
     if (this.sleeper.aimLockedOn || this.hasTargetNear(coords.wx, coords.wy, 1)) {
       this.touchFiredOnDown = true;
       this.pointerDownActive = false;
+      this.activePointerId = null;
       this.fireShot(coords.wx, coords.wy, this.sleeper.rayEndX, this.sleeper.rayEndY);
       return;
     }
 
     this.touchFiredOnDown = false;
     this.pointerDownActive = true;
+    this.activePointerId = event.pointerId;
   }
 
   private handlePointerMove(event: PointerEvent): void {
-    if (this.phase !== 'playing') return;
-    if (event.pointerType !== 'mouse' && !this.pointerDownActive) return;
+    if (this.phase !== 'playing' || this.suspended) return;
+    if (event.pointerType !== 'mouse') {
+      if (!this.pointerDownActive) return;
+      if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
+    }
 
     const coords = this.toWorldCoords(event);
     if (!coords) return;
@@ -636,8 +662,10 @@ export class GameEngine {
       return;
     }
     if (!this.pointerDownActive) return;
+    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return;
     this.pointerDownActive = false;
-    if (this.phase !== 'playing') return;
+    this.activePointerId = null;
+    if (this.phase !== 'playing' || this.suspended) return;
 
     const coords = this.toWorldCoords(event);
     if (coords) {
@@ -1076,6 +1104,7 @@ export class GameEngine {
 
     this.callbacks.onPhaseChange('level_clear', {
       mode: 'campaign',
+      playStyle: 'sniper',
       levelId: this.level.id,
       levelName: this.level.name,
       score: this.score,
@@ -1117,6 +1146,7 @@ export class GameEngine {
 
     this.callbacks.onPhaseChange('game_over', {
       mode: this.mode,
+      playStyle: 'sniper',
       levelId: this.level.id,
       levelName: this.mode === 'endless' ? 'Endless Night' : this.level.name,
       score: this.score,
@@ -1134,6 +1164,10 @@ export class GameEngine {
   }
 
   private loop = (now: number): void => {
+    if (this.suspended) {
+      this.rafId = 0;
+      return;
+    }
     const dtMs = Math.min(50, Math.max(0, now - this.lastFrameAt));
     this.lastFrameAt = now;
     const dtSec = dtMs / 1000;

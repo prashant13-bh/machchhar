@@ -91,6 +91,19 @@ class AudioEngine {
     return this.muted;
   }
 
+  handleVisibility(hidden: boolean): void {
+    if (!this.ctx) return;
+    if (hidden) {
+      this.silenceAllLoops();
+      this.stopSinging();
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (!this.muted && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   unlock(): void {
     if (!this.ctx) {
       const AudioCtx =
@@ -181,6 +194,7 @@ class AudioEngine {
             this.rawBuffers[key] = arr;
           }
           this.buffers[key] = await this.ctx.decodeAudioData(arr.slice(0));
+          delete this.rawBuffers[key];
         } catch {
           // Ignore decode failure gracefully
         }

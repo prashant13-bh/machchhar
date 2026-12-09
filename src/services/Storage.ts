@@ -1,6 +1,14 @@
 import { Capacitor } from '@capacitor/core';
 import type { GameLang } from '../config/i18n';
-import { PLAYER_TITLES, getBlasterSkin, type BlasterSkinId } from '../config/profile';
+import {
+  BLASTER_SKINS,
+  PLAYER_TITLES,
+  RUNNER_CHARACTERS,
+  getBlasterSkin,
+  type BlasterSkinId,
+  type GameId,
+  type RunnerCharacterId,
+} from '../config/profile';
 import {
   RANK_META,
   computeCampaignCoins,
@@ -67,9 +75,24 @@ export interface SaveData {
   equippedSkin: BlasterSkinId;
   clutchSaves: number;
   lang: GameLang;
+  activeGame: GameId;
+  selectedCharacter: RunnerCharacterId;
+  unlockedCharacters: RunnerCharacterId[];
+  runnerUnlockedLevel: number;
+  runnerStarsByLevel: Record<number, number>;
+  runnerRanksByLevel: Record<number, RankGrade>;
+  runnerBestScore: number;
+  runnerTotalKills: number;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
+const FREE_CHARACTERS: RunnerCharacterId[] = ['grandpa', 'kid', 'young', 'lady'];
+
+function safeInt(val: unknown, fallback: number, min = 0, max = 1_000_000_000): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
 
 const DEFAULT_SAVE: SaveData = {
   highestUnlockedLevel: 1,
@@ -98,6 +121,14 @@ const DEFAULT_SAVE: SaveData = {
   equippedSkin: 'classic',
   clutchSaves: 0,
   lang: 'kn',
+  activeGame: 'sleeper',
+  selectedCharacter: 'grandpa',
+  unlockedCharacters: [...FREE_CHARACTERS],
+  runnerUnlockedLevel: 1,
+  runnerStarsByLevel: {},
+  runnerRanksByLevel: {},
+  runnerBestScore: 0,
+  runnerTotalKills: 0,
 };
 
 export class StorageService {
@@ -141,19 +172,67 @@ export class StorageService {
         };
       }
       const parsed = JSON.parse(raw) as Partial<SaveData>;
+      const validSkins = new Set(BLASTER_SKINS.map((s) => s.id));
+      const validChars = new Set(RUNNER_CHARACTERS.map((c) => c.id));
+      const validAch = new Set(ACHIEVEMENTS.map((a) => a.id));
+
+      const unlockedSkins = Array.isArray(parsed.unlockedSkins)
+        ? parsed.unlockedSkins.filter((s): s is BlasterSkinId => validSkins.has(s))
+        : [];
+      if (!unlockedSkins.includes('classic')) unlockedSkins.unshift('classic');
+
+      const unlockedChars = Array.isArray(parsed.unlockedCharacters)
+        ? parsed.unlockedCharacters.filter((c): c is RunnerCharacterId => validChars.has(c))
+        : [];
+      for (const freeId of FREE_CHARACTERS) {
+        if (!unlockedChars.includes(freeId)) unlockedChars.push(freeId);
+      }
+
+      const selectedChar =
+        parsed.selectedCharacter && unlockedChars.includes(parsed.selectedCharacter)
+          ? parsed.selectedCharacter
+          : 'grandpa';
+      const equippedSkin =
+        parsed.equippedSkin && unlockedSkins.includes(parsed.equippedSkin) ? parsed.equippedSkin : 'classic';
+
       return {
         ...DEFAULT_SAVE,
         ...parsed,
+        highestUnlockedLevel: safeInt(parsed.highestUnlockedLevel, 1, 1, 999),
+        highScore: safeInt(parsed.highScore, 0),
+        bestEndlessScore: safeInt(parsed.bestEndlessScore, 0),
+        totalSwatted: safeInt(parsed.totalSwatted, 0),
+        singersSilenced: safeInt(parsed.singersSilenced, 0),
+        bossesDefeated: safeInt(parsed.bossesDefeated, 0),
+        coins: safeInt(parsed.coins, DEFAULT_SAVE.coins),
+        stamina: safeInt(parsed.stamina, MAX_STAMINA, 0, MAX_STAMINA),
+        lastStaminaUpdatedAt: safeInt(parsed.lastStaminaUpdatedAt, Date.now(), 0, Date.now() + 86_400_000),
+        winStreak: safeInt(parsed.winStreak, 0, 0, 9999),
+        lastAccuracy: safeInt(parsed.lastAccuracy, 70, 0, 100),
+        dailyStreak: safeInt(parsed.dailyStreak, 0, 0, 9999),
+        clutchSaves: safeInt(parsed.clutchSaves, 0),
+        nickname:
+          typeof parsed.nickname === 'string' && parsed.nickname.trim().length > 0
+            ? parsed.nickname.trim().slice(0, 16)
+            : DEFAULT_SAVE.nickname,
         theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : fallbackTheme,
         lang: parsed.lang === 'hi' || parsed.lang === 'kn' ? parsed.lang : 'kn',
+        activeGame: parsed.activeGame === 'runner' ? 'runner' : 'sleeper',
+        selectedCharacter: selectedChar,
+        unlockedCharacters: unlockedChars,
+        runnerUnlockedLevel: safeInt(parsed.runnerUnlockedLevel, 1, 1, 999),
+        runnerStarsByLevel: { ...(parsed.runnerStarsByLevel ?? {}) },
+        runnerRanksByLevel: { ...(parsed.runnerRanksByLevel ?? {}) },
+        runnerBestScore: safeInt(parsed.runnerBestScore, 0),
+        runnerTotalKills: safeInt(parsed.runnerTotalKills, 0),
         starsByLevel: { ...(parsed.starsByLevel ?? {}) },
         ranksByLevel: { ...(parsed.ranksByLevel ?? {}) },
         failsByLevel: { ...(parsed.failsByLevel ?? {}) },
-        achievements: Array.isArray(parsed.achievements) ? [...parsed.achievements] : [],
-        unlockedSkins:
-          Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length > 0
-            ? [...parsed.unlockedSkins]
-            : ['classic'],
+        achievements: Array.isArray(parsed.achievements)
+          ? parsed.achievements.filter((a): a is string => typeof a === 'string' && validAch.has(a))
+          : [],
+        unlockedSkins,
+        equippedSkin,
       };
     } catch {
       return {
@@ -234,10 +313,78 @@ export class StorageService {
   }
 
   spendCoins(amount: number): boolean {
-    if (this.data.coins < amount) return false;
-    this.data.coins -= amount;
+    const safeAmt = safeInt(amount, 0, 0);
+    if (safeAmt <= 0) return true;
+    if (this.data.coins < safeAmt) return false;
+    this.data.coins -= safeAmt;
     this.save();
     return true;
+  }
+
+  getActiveGame(): GameId {
+    return this.data.activeGame === 'runner' ? 'runner' : 'sleeper';
+  }
+
+  setActiveGame(game: GameId): void {
+    this.data.activeGame = game;
+    this.save();
+  }
+
+  getSelectedCharacter(): RunnerCharacterId {
+    return this.data.selectedCharacter ?? 'grandpa';
+  }
+
+  buyOrSelectCharacter(
+    charId: RunnerCharacterId
+  ): { ok: boolean; action: 'selected' | 'bought' | 'insufficient' } {
+    if (this.data.unlockedCharacters.includes(charId)) {
+      this.data.selectedCharacter = charId;
+      this.save();
+      return { ok: true, action: 'selected' };
+    }
+    const def = RUNNER_CHARACTERS.find((c) => c.id === charId);
+    if (!def || this.data.coins < def.cost) {
+      return { ok: false, action: 'insufficient' };
+    }
+    this.data.coins -= def.cost;
+    this.data.unlockedCharacters.push(charId);
+    this.data.selectedCharacter = charId;
+    this.save();
+    return { ok: true, action: 'bought' };
+  }
+
+  recordRunnerWin(
+    stageId: number,
+    score: number,
+    stars: number,
+    kills: number,
+    accuracy: number,
+    rank: RankGrade = 'B'
+  ): void {
+    const prevStars = this.data.runnerStarsByLevel[stageId] ?? 0;
+    this.data.runnerStarsByLevel[stageId] = Math.max(prevStars, stars);
+    this.data.runnerRanksByLevel[stageId] = pickBetterRank(this.data.runnerRanksByLevel[stageId], rank);
+    if (stageId >= this.data.runnerUnlockedLevel) {
+      this.data.runnerUnlockedLevel = stageId + 1;
+    }
+    this.data.runnerBestScore = Math.max(this.data.runnerBestScore, score);
+    this.data.highScore = Math.max(this.data.highScore, score);
+    this.data.runnerTotalKills += kills;
+    this.data.totalSwatted += kills;
+    this.data.coins += computeCampaignCoins(kills, stars, RANK_META[rank].bonusCoins);
+    this.data.winStreak += 1;
+    this.data.lastAccuracy = accuracy;
+    this.save();
+  }
+
+  recordRunnerEndless(score: number, kills: number, accuracy: number): void {
+    this.data.runnerBestScore = Math.max(this.data.runnerBestScore, score);
+    this.data.highScore = Math.max(this.data.highScore, score);
+    this.data.runnerTotalKills += kills;
+    this.data.totalSwatted += kills;
+    this.data.coins += Math.max(4, Math.round(kills * 1.2));
+    this.data.lastAccuracy = accuracy;
+    this.save();
   }
 
   isMuted(): boolean {

@@ -244,6 +244,15 @@ class AdManager {
     return await this.runWebRewardedPreview(rewardLabel);
   }
 
+  private escapeHtml(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   private runWebRewardedPreview(rewardLabel: string): Promise<boolean> {
     return new Promise((resolve) => {
       const modal = document.createElement('div');
@@ -251,7 +260,7 @@ class AdManager {
       modal.innerHTML = `
         <div class="ad-preview-card">
           <div class="ad-preview-badge">REWARDED AD PREVIEW</div>
-          <h3>Earning: ${rewardLabel}</h3>
+          <h3>Earning: ${this.escapeHtml(rewardLabel)}</h3>
           <p>In your live Android / H5 build, a real AdMob / AdSense video plays here.</p>
           <div class="ad-preview-timer">Reward unlocks in <strong id="ad-sec">3</strong>s...</div>
           <button id="ad-cancel-btn" class="btn-secondary">Cancel</button>

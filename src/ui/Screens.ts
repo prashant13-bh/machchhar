@@ -1,18 +1,24 @@
 import { getStrings } from '../config/i18n';
 import {
   BOOSTER_COSTS,
+  TOTAL_CAMPAIGN_LEVELS,
+  TOTAL_RUNNER_LEVELS,
   getLevelConfig,
   getNightTheme,
-  TOTAL_CAMPAIGN_LEVELS,
+  getRunnerLevelConfig,
   type PlayStyle,
   type PowerUpKind,
 } from '../config/levels';
 import {
   AVATAR_ICONS,
   BLASTER_SKINS,
-  getBlasterSkin,
   PLAYER_TITLES,
+  RUNNER_CHARACTERS,
+  getBlasterSkin,
+  getRunnerCharacter,
   type BlasterSkinId,
+  type GameId,
+  type RunnerCharacterId,
 } from '../config/profile';
 import type { HudSnapshot } from '../engine/Entities';
 import type { GameEngine, GamePhase, RunSummary, StartRunOptions } from '../engine/GameEngine';
@@ -26,6 +32,7 @@ import { ACHIEVEMENTS, STAMINA_REFILL_COST, storage, type AchievementDef } from 
 type ScreenName =
   | 'menu'
   | 'profile'
+  | 'heroes'
   | 'levels'
   | 'badges'
   | 'guide'
@@ -50,6 +57,8 @@ export class UIController {
   private engine: GameEngine;
   private runner3dEngine?: Runner3DEngine;
   private activeMode: PlayStyle = 'sniper';
+  private activeGame: GameId = storage.getActiveGame();
+  private isLaunching = false;
   private currentScreen: ScreenName = 'menu';
   private lastSummary?: RunSummary;
   private loadout: StartRunOptions = {};
@@ -74,6 +83,15 @@ export class UIController {
     const use3d = mode === 'runner3d' && Boolean(this.runner3dEngine);
     this.activeMode = use3d ? 'runner3d' : 'sniper';
     document.body.classList.toggle('mode-3d', use3d);
+
+    // Suspend hidden engine completely so 2D & 3D loops never contend for GPU/CPU!
+    if (use3d) {
+      this.engine.setSuspended(true);
+      this.runner3dEngine?.setSuspended(false);
+    } else {
+      this.runner3dEngine?.setSuspended(true);
+      this.engine.setSuspended(false);
+    }
 
     const canvas2d = document.getElementById('game-canvas');
     const canvas3d = document.getElementById('runner-canvas');
@@ -140,16 +158,13 @@ export class UIController {
       audioEngine.unlock();
       audioEngine.playUiClick();
       if (this.currentScreen === 'hud') this.activeEngine.pause();
-      this.renderLevelSelect();
+      this.renderLevelSelect(this.activeGame);
     });
 
     document.getElementById('top-endless-btn')?.addEventListener('click', () => {
       audioEngine.unlock();
       audioEngine.playUiClick();
-      const opts = { ...this.loadout };
-      this.loadout = {};
-      this.setActiveMode('sniper');
-      this.engine.startEndlessMode(opts);
+      this.launchEndlessForGame(this.activeGame);
     });
 
     document.getElementById('top-guide-btn')?.addEventListener('click', () => {
@@ -177,6 +192,7 @@ export class UIController {
         } else if (
           this.currentScreen === 'levels' ||
           this.currentScreen === 'profile' ||
+          this.currentScreen === 'heroes' ||
           this.currentScreen === 'badges' ||
           this.currentScreen === 'guide' ||
           this.currentScreen === 'legal' ||
@@ -285,7 +301,6 @@ export class UIController {
     const heartsEl = this.root.querySelector('#hud-hearts');
     const scoreEl = this.root.querySelector('#hud-score');
     const goalEl = this.root.querySelector('#hud-goal');
-    const ammoEl = this.root.querySelector('#hud-ammo');
     const mechEl = this.root.querySelector('#hud-mechanic');
     const comboEl = this.root.querySelector('#hud-combo');
     const bossWrap = this.root.querySelector('#hud-boss-wrap');
@@ -298,22 +313,33 @@ export class UIController {
     if (scoreEl) {
       scoreEl.textContent = `${hud.score.toLocaleString()} pts`;
     }
+    const goalTextEl = this.root.querySelector('#hud-goal-text');
+    const goalFillEl = this.root.querySelector('#hud-goal-fill') as HTMLElement | null;
     if (goalEl) {
       if (hud.mode === 'endless') {
-        goalEl.textContent = `${hud.kills} Blasted`;
+        if (goalTextEl) {
+          goalTextEl.textContent = `${hud.playStyle === 'runner3d' ? '3D Endless · ' : ''}${hud.kills} Blasted`;
+        }
+        if (goalFillEl) goalFillEl.style.width = '100%';
       } else {
         const pct = Math.min(100, Math.round((hud.kills / Math.max(1, hud.targetKills)) * 100));
-        goalEl.innerHTML = `<div class="hud-goal-stack"><span>Night ${hud.levelId} · ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}</span><span class="hud-goal-track"><span class="hud-goal-fill" style="width:${pct}%"></span></span></div>`;
+        const label = hud.playStyle === 'runner3d' ? `Run ${hud.levelId}` : `Night ${hud.levelId}`;
+        if (goalTextEl) {
+          goalTextEl.textContent = `${label} · ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}`;
+        }
+        if (goalFillEl) {
+          goalFillEl.style.width = `${pct}%`;
+        }
       }
     }
     const batBtn = this.root.querySelector('#hud-bat-btn') as HTMLButtonElement | null;
+    const ammoTextEl = this.root.querySelector('#hud-ammo-text') as HTMLElement | null;
     if (hud.playStyle === 'runner3d' || this.activeMode === 'runner3d') {
       const charge = Math.min(100, Math.max(0, Math.round(hud.shockwavePct ?? 0)));
-      if (ammoEl) {
-        ammoEl.innerHTML =
-          charge >= 100
-            ? `<span style="color:var(--accent-gold-ink)">⚡ SHOCKWAVE 100% READY!</span>`
-            : `<span style="color:var(--accent-sky)">⚡ BAT CHARGE ${charge}%</span>`;
+      if (ammoTextEl) {
+        ammoTextEl.textContent =
+          charge >= 100 ? `⚡ SHOCKWAVE 100% READY!` : `⚡ BAT CHARGE ${charge}%`;
+        ammoTextEl.style.color = charge >= 100 ? 'var(--accent-gold-ink)' : 'var(--accent-sky)';
       }
       if (batBtn) {
         batBtn.classList.remove('hidden');
@@ -322,18 +348,17 @@ export class UIController {
       }
     } else {
       if (batBtn) batBtn.classList.add('hidden');
-      if (ammoEl) {
-        const reserveText =
-          hud.bulletsRemaining <= 4
-            ? `<strong style="color:var(--accent-sky)">${hud.bulletsRemaining} PAR</strong>`
-            : `${hud.bulletsRemaining} PAR`;
+      if (ammoTextEl) {
         if (hud.racketMs > 0) {
-          ammoEl.innerHTML = `<span style="color:var(--accent-sky)">⚡ INFINITE ZAP</span>`;
+          ammoTextEl.textContent = '⚡ INFINITE ZAP';
+          ammoTextEl.style.color = 'var(--accent-sky)';
         } else if (hud.reloadMs > 0) {
-          ammoEl.innerHTML = `<span style="color:var(--accent-orange)">RELOADING...</span>`;
+          ammoTextEl.textContent = 'RELOADING...';
+          ammoTextEl.style.color = 'var(--accent-orange)';
         } else {
           const bullets = '🔸'.repeat(hud.ammo) + '▫️'.repeat(Math.max(0, hud.maxAmmo - hud.ammo));
-          ammoEl.innerHTML = `${bullets} · ${reserveText}`;
+          ammoTextEl.textContent = `${bullets} · ${hud.bulletsRemaining} PAR`;
+          ammoTextEl.style.color = hud.bulletsRemaining <= 4 ? 'var(--accent-sky)' : '';
         }
       }
     }
@@ -389,16 +414,17 @@ export class UIController {
     return `${m}:${String(s).padStart(2, '0')}`;
   }
 
-  private tryLaunchCampaign(levelId: number): void {
+  private tryLaunchCampaign(levelId: number, gameKind: GameId = this.activeGame): void {
     const stam = storage.getStaminaInfo();
     if (stam.stamina <= 0) {
-      this.renderNoStaminaModal(levelId);
+      this.renderNoStaminaModal(levelId, gameKind);
       return;
     }
     const opts = { ...this.loadout };
     this.loadout = {};
-    const cfg = getLevelConfig(levelId);
-    if (cfg.playStyle === 'runner3d' && this.runner3dEngine) {
+    this.activeGame = gameKind;
+    storage.setActiveGame(gameKind);
+    if (gameKind === 'runner' && this.runner3dEngine) {
       this.setActiveMode('runner3d');
       this.runner3dEngine.startCampaignLevel(levelId, opts);
     } else {
@@ -407,38 +433,77 @@ export class UIController {
     }
   }
 
-  private renderMenu(): void {
+  private launchEndlessForGame(gameKind: GameId): void {
+    const opts = { ...this.loadout };
+    this.loadout = {};
+    this.activeGame = gameKind;
+    storage.setActiveGame(gameKind);
+    if (gameKind === 'runner' && this.runner3dEngine) {
+      this.setActiveMode('runner3d');
+      this.runner3dEngine.startEndlessMode(opts);
+    } else {
+      this.setActiveMode('sniper');
+      this.engine.startEndlessMode(opts);
+    }
+  }
+
+  private renderMenu(heroNote = ''): void {
     this.stopStaminaTicker();
     this.currentScreen = 'menu';
     this.updateTopBar();
     const save = storage.getData();
     const stam = storage.getStaminaInfo();
-    const nextLevel = Math.min(save.highestUnlockedLevel, TOTAL_CAMPAIGN_LEVELS);
-    const nextCfg = getLevelConfig(nextLevel);
-    const dda = storage.computeDdaModifiers(nextLevel);
+    const lang = storage.getLang();
+    const t = getStrings(lang);
+
+    const isRunnerTab = this.activeGame === 'runner';
+    const nextSleeperLevel = Math.min(save.highestUnlockedLevel, TOTAL_CAMPAIGN_LEVELS);
+    const nextRunnerLevel = Math.min(save.runnerUnlockedLevel, TOTAL_RUNNER_LEVELS);
+    const activeLevel = isRunnerTab ? nextRunnerLevel : nextSleeperLevel;
+    const activeCfg = isRunnerTab ? getRunnerLevelConfig(activeLevel) : getLevelConfig(activeLevel);
+    const dda = storage.computeDdaModifiers(activeLevel);
     const dailyBonus = storage.getDailyBonusStatus();
     const goalHint = storage.getNextGoalHint();
     const activeTitle = storage.getActiveTitleLabel();
     const equippedSkin = getBlasterSkin(save.equippedSkin);
-    const t = getStrings(storage.getLang());
-    const twistDisplay = t.nightTwists[nextLevel] ?? nextCfg.twistLabel;
-    const journeyDots = Array.from({ length: TOTAL_CAMPAIGN_LEVELS }, (_, idx) => {
+    const selectedHero = getRunnerCharacter(save.selectedCharacter);
+    const heroName = lang === 'kn' ? selectedHero.knName : lang === 'hi' ? selectedHero.hiName : selectedHero.name;
+
+    const twistDisplay = isRunnerTab
+      ? `${selectedHero.icon} ${heroName} · ${activeCfg.twistLabel}`
+      : (t.nightTwists[activeLevel] ?? activeCfg.twistLabel);
+
+    const totalStages = isRunnerTab ? TOTAL_RUNNER_LEVELS : TOTAL_CAMPAIGN_LEVELS;
+    const starsMap = isRunnerTab ? save.runnerStarsByLevel : save.starsByLevel;
+    const journeyDots = Array.from({ length: totalStages }, (_, idx) => {
       const id = idx + 1;
-      const dotCfg = getLevelConfig(id);
-      const cleared = (save.starsByLevel[id] ?? 0) > 0;
-      const isCurrent = id === nextLevel;
+      const cleared = (starsMap[id] ?? 0) > 0;
+      const isCurrent = id === activeLevel;
       const isBoss = id % 5 === 0;
-      const is3d = dotCfg.playStyle === 'runner3d';
-      const cls = [cleared ? 'done' : isCurrent ? 'current' : '', is3d ? 'is-3d' : '']
+      const cls = [cleared ? 'done' : isCurrent ? 'current' : '', isRunnerTab ? 'is-3d' : '']
         .filter(Boolean)
         .join(' ');
-      return `<span class="journey-dot ${cls}" title="Night ${id}${is3d ? ' · 3D Electric Bat' : ''}">${isBoss ? '👑' : is3d ? `${id}⚡` : id}</span>`;
+      return `<span class="journey-dot ${cls}" title="${isRunnerTab ? 'Run' : 'Night'} ${id}">${isBoss ? '👑' : id}</span>`;
     }).join('');
-    const next3dLevel =
-      [2, 4, 6, 9].find((id) => id >= nextLevel && id <= save.highestUnlockedLevel) ??
-      [2, 4, 6, 9].filter((id) => id <= save.highestUnlockedLevel).pop() ??
-      2;
-    const modeTag = nextCfg.playStyle === 'runner3d' ? '⚡ 3D BAT' : '🎯 SNIPE';
+
+    const starterHeroes = RUNNER_CHARACTERS.filter((c) => c.cost === 0);
+    const heroStrip = starterHeroes
+      .map((char) => {
+        const selected = save.selectedCharacter === char.id;
+        const cName = lang === 'kn' ? char.knName : lang === 'hi' ? char.hiName : char.name;
+        return `
+        <button class="hero-chip ${selected ? 'active' : ''}" data-hero="${char.id}" title="${this.escapeHtml(char.tagline)}">
+          <span class="hero-chip-icon">${char.icon}</span>
+          <strong>${this.escapeHtml(cName.split('·')[0].trim())}</strong>
+          <small>${selected ? 'ACTIVE' : 'FREE'}</small>
+        </button>
+      `;
+      })
+      .join('');
+    const unlockedHeroCount = save.unlockedCharacters.length;
+    const totalHeroCount = RUNNER_CHARACTERS.length;
+    const nextLockedHero = RUNNER_CHARACTERS.find((c) => !save.unlockedCharacters.includes(c.id));
+
     const soundIcon = audioEngine.isMuted() ? SVG.soundOff : SVG.soundOn;
     const themeIcon = storage.getTheme() === 'light' ? SVG.moon : SVG.sun;
 
@@ -446,7 +511,7 @@ export class UIController {
       stam.stamina < stam.max ? ` (${this.formatStaminaCountdown(stam.msUntilNext)})` : '';
 
     this.root.innerHTML = `
-      <div class="hud-bar">
+      <div class="hud-bar hud-bar-compact">
         <div class="hud-group" style="flex-direction:row;align-items:center">
           <div id="menu-stamina-pill" class="hud-pill">⚡ ${stam.stamina}/${stam.max}${stamRegenStr}</div>
           <div class="hud-pill">🪙 ${save.coins}</div>
@@ -456,30 +521,44 @@ export class UIController {
           <button id="menu-lang-btn" class="hud-pill profile-pill-btn" title="Switch Kannada / Hindi">${t.langButtonLabel}</button>
           <button id="menu-profile-btn" class="hud-pill profile-pill-btn" title="Profile &amp; Blaster Armory" style="max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${save.avatar} ${this.escapeHtml(save.nickname)}</button>
           <button id="menu-theme-btn" class="icon-btn" title="Switch Light / Dark">${themeIcon}</button>
-          <button id="menu-guide-btn" class="icon-btn" title="Field Guide">${SVG.book}</button>
           <button id="menu-mute-btn" class="icon-btn" title="Toggle Sound (M)">${soundIcon}</button>
         </div>
       </div>
 
       <div class="screen-backdrop menu-dock">
         <div class="card">
+          <div class="game-mode-tabs" role="tablist" aria-label="Select Game">
+            <button id="tab-sleeper-btn" class="mode-tab ${!isRunnerTab ? 'active' : ''}" role="tab" aria-selected="${!isRunnerTab}">${t.gameSleeperTab}</button>
+            <button id="tab-runner-btn" class="mode-tab ${isRunnerTab ? 'active' : ''}" role="tab" aria-selected="${isRunnerTab}">${t.gameRunnerTab}</button>
+          </div>
+
           <div class="game-badge">
-            ${nextCfg.role === 'spike' ? '🔥' : nextCfg.role === 'boss' ? '👑' : ''} ${t.brandTagline} · ${modeTag} · 🔫 ${nextCfg.bulletBudget} ${t.bulletsBadgeSuffix}
+            ${activeCfg.role === 'spike' ? '🔥' : activeCfg.role === 'boss' ? '👑' : ''} ${t.brandTagline} · ${isRunnerTab ? `⚡ RUN ${activeLevel}` : `🔫 ${activeCfg.bulletBudget} ${t.bulletsBadgeSuffix}`}
           </div>
           <h1 class="title-main">${this.escapeHtml(t.brandTitle)}</h1>
           <p class="subtitle">
             ${this.escapeHtml(twistDisplay)}<br>
-            <small style="color:var(--text-muted)">${this.escapeHtml(activeTitle)} · ${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)}</small>
-            ${dda.statusLabel === 'Spicy!' ? '<br><strong style="color:var(--accent-pink)">🌶️ Win Streak Boost Active</strong>' : ''}
+            <small style="color:var(--text-muted)">${this.escapeHtml(activeTitle)} · ${isRunnerTab ? `${selectedHero.icon} ${this.escapeHtml(selectedHero.tagline)}` : `${equippedSkin.icon} ${this.escapeHtml(equippedSkin.name)}`}</small>
+            ${!isRunnerTab && dda.statusLabel === 'Spicy!' ? '<br><strong style="color:var(--accent-pink)">🌶️ Win Streak Boost Active</strong>' : ''}
+            ${heroNote ? `<br><strong style="color:var(--accent-gold-ink)">${this.escapeHtml(heroNote)}</strong>` : ''}
           </p>
 
           ${
             dailyBonus.available
               ? `<button id="claim-daily-btn" class="daily-bonus-btn">🌙 Claim Night Bonus · Day ${dailyBonus.nextStreak} <strong>(+${dailyBonus.rewardCoins} 🪙)</strong></button>`
-              : `<div class="goal-pill">🎯 ${goalHint}</div>`
+              : `<div class="goal-pill">🎯 ${this.escapeHtml(goalHint)}</div>`
           }
 
-          <div class="journey-strip" aria-label="Campaign Nights Progress">${journeyDots}</div>
+          ${
+            isRunnerTab
+              ? `<div class="hero-picker-label">${t.chooseRunnerHero} (${unlockedHeroCount}/${totalHeroCount})</div>
+                 <div id="hero-picker-row" class="hero-strip">${heroStrip}</div>
+                 <button id="open-heroes-btn" class="hero-gallery-trigger">
+                   <span>🌟 ALL HEROES &amp; NEW AVATARS (${unlockedHeroCount}/${totalHeroCount})</span>
+                   <small>${nextLockedHero ? `Next: ${nextLockedHero.icon} ${nextLockedHero.cost} 🪙` : 'ALL UNLOCKED!'}</small>
+                 </button>`
+              : `<div class="journey-strip" aria-label="Campaign Nights Progress">${journeyDots}</div>`
+          }
 
           <div class="booster-bar">
             <button id="buy-racket-btn" class="booster-chip ${this.loadout.starterPowerUp === 'racket' ? 'active' : ''}">
@@ -497,11 +576,14 @@ export class UIController {
           </div>
 
           <div class="btn-stack">
-            <button id="play-btn" class="btn-primary">${t.playNightPrefix} ${nextLevel} · ${modeTag}</button>
-            <button id="play-3d-btn" class="btn-3d">${t.play3dChaseBtn} (Night ${next3dLevel})</button>
+            ${
+              isRunnerTab
+                ? `<button id="play-3d-btn" class="btn-3d">${t.playRunnerPrefix} ${activeLevel} · ${selectedHero.icon}</button>`
+                : `<button id="play-btn" class="btn-primary">${t.playNightPrefix} ${activeLevel}</button>`
+            }
             <div class="btn-row">
-              <button id="levels-btn" class="btn-secondary">${t.nightsBtn}</button>
-              <button id="endless-btn" class="btn-secondary">${t.endlessBtn}</button>
+              <button id="levels-btn" class="btn-secondary">${isRunnerTab ? 'RUN STAGES' : t.nightsBtn}</button>
+              <button id="endless-btn" class="btn-secondary">${isRunnerTab ? '3D ENDLESS' : t.endlessBtn}</button>
             </div>
             ${
               adManager.hasRewardedAd()
@@ -516,6 +598,8 @@ export class UIController {
             }
           </div>
           <div class="legal-footer">
+            <button id="menu-guide-btn" class="link-btn">Guide</button>
+            <span>·</span>
             <button id="menu-badges-btn" class="link-btn">Trophies (${save.achievements.length}/${ACHIEVEMENTS.length})</button>
             <span>·</span>
             <button id="legal-privacy-btn" class="link-btn">Privacy</button>
@@ -527,6 +611,48 @@ export class UIController {
         </div>
       </div>
     `;
+
+    this.root.querySelector('#tab-sleeper-btn')?.addEventListener('click', () => {
+      if (this.activeGame === 'sleeper') return;
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.activeGame = 'sleeper';
+      storage.setActiveGame('sleeper');
+      this.renderMenu();
+    });
+
+    this.root.querySelector('#tab-runner-btn')?.addEventListener('click', () => {
+      if (this.activeGame === 'runner') return;
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.activeGame = 'runner';
+      storage.setActiveGame('runner');
+      this.renderMenu();
+    });
+
+    this.root.querySelectorAll('.hero-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const heroId = (btn as HTMLElement).dataset.hero as RunnerCharacterId | undefined;
+        if (!heroId) return;
+        const res = storage.buyOrSelectCharacter(heroId);
+        if (res.action === 'insufficient') {
+          audioEngine.playUiClick();
+          const def = getRunnerCharacter(heroId);
+          this.renderMenu(`Need ${def.cost} 🪙 for ${def.name}!`);
+          return;
+        }
+        audioEngine.playPowerUp('racket');
+        nativeBridge.haptic('clear');
+        this.renderMenu(res.action === 'bought' ? 'New 3D Hero unlocked!' : '');
+      });
+    });
+
+    this.root.querySelector('#open-heroes-btn')?.addEventListener('click', () => {
+      audioEngine.unlock();
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.renderHeroGalleryModal();
+    });
 
     if (stam.stamina < stam.max) {
       this.staminaTimerId = window.setInterval(() => {
@@ -600,19 +726,31 @@ export class UIController {
     this.bindBoosterPurchase('#buy-heart-btn', 'pillow');
 
     this.root.querySelector('#play-btn')?.addEventListener('click', async () => {
-      audioEngine.unlock();
-      audioEngine.playUiClick();
-      nativeBridge.haptic('ui');
-      await adManager.maybeShowInterstitial('start_night', nextLevel);
-      this.tryLaunchCampaign(nextLevel);
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      try {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        nativeBridge.haptic('ui');
+        await adManager.maybeShowInterstitial('start_night', nextSleeperLevel);
+        this.tryLaunchCampaign(nextSleeperLevel, 'sleeper');
+      } finally {
+        this.isLaunching = false;
+      }
     });
 
     this.root.querySelector('#play-3d-btn')?.addEventListener('click', async () => {
-      audioEngine.unlock();
-      audioEngine.playUiClick();
-      nativeBridge.haptic('ui');
-      await adManager.maybeShowInterstitial('start_night', next3dLevel);
-      this.tryLaunchCampaign(next3dLevel);
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      try {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        nativeBridge.haptic('ui');
+        await adManager.maybeShowInterstitial('start_night', nextRunnerLevel);
+        this.tryLaunchCampaign(nextRunnerLevel, 'runner');
+      } finally {
+        this.isLaunching = false;
+      }
     });
 
     this.root.querySelector('#levels-btn')?.addEventListener('click', () => {
@@ -620,17 +758,14 @@ export class UIController {
       audioEngine.playUiClick();
       nativeBridge.haptic('ui');
       this.stopStaminaTicker();
-      this.renderLevelSelect();
+      this.renderLevelSelect(this.activeGame);
     });
 
     this.root.querySelector('#endless-btn')?.addEventListener('click', () => {
       audioEngine.unlock();
       audioEngine.playUiClick();
       nativeBridge.haptic('ui');
-      const opts = { ...this.loadout };
-      this.loadout = {};
-      this.setActiveMode('sniper');
-      this.engine.startEndlessMode(opts);
+      this.launchEndlessForGame(this.activeGame);
     });
 
     this.root.querySelector('#boost-ad-btn')?.addEventListener('click', async () => {
@@ -659,6 +794,103 @@ export class UIController {
       if (!nativeBridge.openNativeSettings()) {
         this.renderLegalModal('support');
       }
+    });
+  }
+
+  private renderHeroGalleryModal(statusNote = ''): void {
+    this.stopStaminaTicker();
+    this.currentScreen = 'heroes';
+    const save = storage.getData();
+    const lang = storage.getLang();
+    const selectedHero = getRunnerCharacter(save.selectedCharacter);
+    const activeHeroName =
+      lang === 'kn' ? selectedHero.knName : lang === 'hi' ? selectedHero.hiName : selectedHero.name;
+    const batHex = `#${selectedHero.batColor.toString(16).padStart(6, '0')}`;
+    const nextStage = Math.min(save.runnerUnlockedLevel, TOTAL_RUNNER_LEVELS);
+
+    const cards = RUNNER_CHARACTERS.map((char) => {
+      const unlocked = save.unlockedCharacters.includes(char.id);
+      const selected = save.selectedCharacter === char.id;
+      const name = lang === 'kn' ? char.knName : lang === 'hi' ? char.hiName : char.name;
+      const cHex = `#${char.batColor.toString(16).padStart(6, '0')}`;
+      const badgeText = selected ? 'ACTIVE HERO' : unlocked ? 'FREE · TAP TO USE' : `🔒 ${char.cost} 🪙`;
+
+      return `
+        <button class="hero-card ${selected ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-gallery-hero="${char.id}">
+          <div class="hero-card-top">
+            <span class="hero-card-avatar" style="border-color:${cHex}">${char.icon}</span>
+            <span class="age-chip">${this.escapeHtml(char.ageGroup)}</span>
+          </div>
+          <strong>${this.escapeHtml(name)}</strong>
+          <small class="hero-card-desc">${this.escapeHtml(unlocked ? char.tagline : char.teaser)}</small>
+          <span class="hero-card-status ${selected ? 'is-active' : ''}">${badgeText}</span>
+        </button>
+      `;
+    }).join('');
+
+    this.root.innerHTML = `
+      <div class="screen-backdrop">
+        <div class="card hero-modal-card">
+          <div class="game-badge">HERO ROSTER · 🪙 ${save.coins} · ${save.unlockedCharacters.length}/${RUNNER_CHARACTERS.length}</div>
+          <div class="hero-showcase" style="border-color:${batHex}">
+            <div class="hero-showcase-icon" style="box-shadow:0 0 18px ${batHex}55">${selectedHero.icon}</div>
+            <div class="hero-showcase-info">
+              <span class="age-chip">${this.escapeHtml(selectedHero.ageGroup)}</span>
+              <h3>${this.escapeHtml(activeHeroName)}</h3>
+              <p>${this.escapeHtml(selectedHero.tagline)}</p>
+            </div>
+          </div>
+
+          ${statusNote ? `<div class="goal-pill" style="margin-bottom:8px;color:var(--accent-gold-ink)">${this.escapeHtml(statusNote)}</div>` : ''}
+
+          <div class="hero-gallery-grid">${cards}</div>
+
+          <div class="btn-stack">
+            <button id="heroes-play-btn" class="btn-3d">⚡ PLAY 3D RUN ${nextStage} AS ${selectedHero.icon}</button>
+            <button id="heroes-back-btn" class="btn-secondary">← BACK TO MENU</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelectorAll('.hero-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const heroId = (btn as HTMLElement).dataset.galleryHero as RunnerCharacterId | undefined;
+        if (!heroId) return;
+        const res = storage.buyOrSelectCharacter(heroId);
+        if (res.action === 'insufficient') {
+          audioEngine.playUiClick();
+          const def = getRunnerCharacter(heroId);
+          this.renderHeroGalleryModal(`Need ${def.cost} 🪙 to unlock ${def.name}! Play runs to earn coins.`);
+          return;
+        }
+        audioEngine.playPowerUp('racket');
+        nativeBridge.haptic('clear');
+        const picked = getRunnerCharacter(heroId);
+        this.renderHeroGalleryModal(
+          res.action === 'bought'
+            ? `🎉 Unlocked & Equipped ${picked.icon} ${picked.name}!`
+            : `Equipped ${picked.icon} ${picked.name}!`
+        );
+      });
+    });
+
+    this.root.querySelector('#heroes-play-btn')?.addEventListener('click', async () => {
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      try {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        await adManager.maybeShowInterstitial('start_night', nextStage);
+        this.tryLaunchCampaign(nextStage, 'runner');
+      } finally {
+        this.isLaunching = false;
+      }
+    });
+
+    this.root.querySelector('#heroes-back-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderMenu();
     });
   }
 
@@ -791,7 +1023,7 @@ export class UIController {
 
           <div class="avatar-row">${avatarButtons}</div>
 
-          <div class="stats-row">
+          <div class="stats-row cols-4">
             <div class="stat-box"><strong>${stats.totalSwatted}</strong><span>Blasted</span></div>
             <div class="stat-box"><strong>${stats.singersSilenced}</strong><span>DJsMuted</span></div>
             <div class="stat-box"><strong>${stats.clutchSaves}</strong><span>Clutch</span></div>
@@ -807,6 +1039,7 @@ export class UIController {
           ${statusNote ? `<p class="subtitle" style="margin-bottom:8px;color:var(--accent-gold-ink);font-weight:800">${this.escapeHtml(statusNote)}</p>` : ''}
 
           <div class="btn-stack">
+            <button id="profile-heroes-btn" class="btn-3d">🌟 ALL HEROES &amp; 3D AVATARS (${save.unlockedCharacters.length}/${RUNNER_CHARACTERS.length})</button>
             <button id="profile-share-btn" class="btn-reward">📤 SHARE MY RANK</button>
             <button id="profile-back-btn" class="btn-primary">← BACK TO MENU</button>
           </div>
@@ -893,6 +1126,11 @@ export class UIController {
         // Fallback note below when share dialog dismissed or unsupported
       }
       this.renderProfileModal(shareText);
+    });
+
+    this.root.querySelector('#profile-heroes-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderHeroGalleryModal();
     });
 
     this.root.querySelector('#profile-back-btn')?.addEventListener('click', () => {
@@ -993,7 +1231,7 @@ export class UIController {
     });
   }
 
-  private renderNoStaminaModal(targetLevelId: number): void {
+  private renderNoStaminaModal(targetLevelId: number, gameKind: GameId = this.activeGame): void {
     this.currentScreen = 'no_stamina';
     const save = storage.getData();
     const stam = storage.getStaminaInfo();
@@ -1005,7 +1243,7 @@ export class UIController {
           <h2>Out of Sleep Stamina</h2>
           <p class="subtitle">
             Next bolt regenerates in <strong>${this.formatStaminaCountdown(stam.msUntilNext)}</strong>.<br>
-            Refill instantly to tackle <strong>Night ${targetLevelId}</strong>!
+            Refill instantly to tackle <strong>${gameKind === 'runner' ? `Run ${targetLevelId}` : `Night ${targetLevelId}`}</strong>!
           </p>
           <div class="btn-stack">
             ${adManager.hasRewardedAd() ? `<button id="refill-ad-btn" class="btn-reward">REFILL 5/5 STAMINA (WATCH AD)</button>` : ''}
@@ -1025,7 +1263,7 @@ export class UIController {
       if (ok) {
         storage.refillFullStamina();
         audioEngine.playPowerUp('pillow');
-        this.tryLaunchCampaign(targetLevelId);
+        this.tryLaunchCampaign(targetLevelId, gameKind);
       }
     });
 
@@ -1034,16 +1272,13 @@ export class UIController {
       if (storage.spendCoins(STAMINA_REFILL_COST)) {
         storage.refillFullStamina();
         audioEngine.playPowerUp('pillow');
-        this.tryLaunchCampaign(targetLevelId);
+        this.tryLaunchCampaign(targetLevelId, gameKind);
       }
     });
 
     this.root.querySelector('#nostam-endless-btn')?.addEventListener('click', () => {
       audioEngine.playUiClick();
-      const opts = { ...this.loadout };
-      this.loadout = {};
-      this.setActiveMode('sniper');
-      this.engine.startEndlessMode(opts);
+      this.launchEndlessForGame(gameKind);
     });
 
     this.root.querySelector('#nostam-back-btn')?.addEventListener('click', () => {
@@ -1052,32 +1287,34 @@ export class UIController {
     });
   }
 
-  private renderLevelSelect(): void {
+  private renderLevelSelect(gameKind: GameId = this.activeGame): void {
     this.currentScreen = 'levels';
     const save = storage.getData();
     const t = getStrings(storage.getLang());
-    const maxDisplay = Math.max(TOTAL_CAMPAIGN_LEVELS, save.highestUnlockedLevel);
+    const isRunner = gameKind === 'runner';
+    const unlockedCap = isRunner ? save.runnerUnlockedLevel : save.highestUnlockedLevel;
+    const maxDisplay = Math.max(isRunner ? TOTAL_RUNNER_LEVELS : TOTAL_CAMPAIGN_LEVELS, unlockedCap);
 
     const tiles = Array.from({ length: maxDisplay }, (_, idx) => {
       const id = idx + 1;
-      const cfg = getLevelConfig(id);
+      const cfg = isRunner ? getRunnerLevelConfig(id) : getLevelConfig(id);
       const theme = getNightTheme(id);
-      const unlocked = id <= save.highestUnlockedLevel;
-      const stars = save.starsByLevel[id] ?? 0;
-      const rank = save.ranksByLevel[id] as RankGrade | undefined;
+      const unlocked = id <= unlockedCap;
+      const stars = (isRunner ? save.runnerStarsByLevel[id] : save.starsByLevel[id]) ?? 0;
+      const rank = (isRunner ? save.runnerRanksByLevel[id] : save.ranksByLevel[id]) as RankGrade | undefined;
       const starsHtml = unlocked
         ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}${rank ? ` · Rank ${rank}` : ''}`
         : '🔒 Locked';
       const badge = cfg.isBossLevel ? '👑' : cfg.role === 'spike' ? '🔥' : '';
-      const modePill = cfg.playStyle === 'runner3d' ? '⚡ 3D BAT' : '🎯 SNIPE';
-      const localizedName = (t.nightNames[id] ?? cfg.name).replace(/^Night \d+:\s*/, '');
-      const localizedTwist = t.nightTwists[id] ?? cfg.twistLabel;
+      const modePill = isRunner ? '⚡ 3D BAT' : '🎯 SNIPE';
+      const localizedName = (isRunner ? cfg.name : (t.nightNames[id] ?? cfg.name)).replace(/^(Night|Run) \d+:\s*/, '');
+      const localizedTwist = isRunner ? cfg.twistLabel : (t.nightTwists[id] ?? cfg.twistLabel);
 
       return `
         <button class="level-tile ${unlocked ? '' : 'locked'}" data-level="${id}" ${unlocked ? '' : 'disabled'}>
           <div class="level-tile-head">
-            <span>Night ${id} ${badge} · <small>${modePill}</small></span>
-            <span>${cfg.targetKills} 🦟 · 🔫 ${cfg.bulletBudget}</span>
+            <span>${isRunner ? 'Run' : 'Night'} ${id} ${badge} · <small>${modePill}</small></span>
+            <span>${cfg.targetKills} 🦟${isRunner ? '' : ` · 🔫 ${cfg.bulletBudget}`}</span>
           </div>
           <div class="level-tile-sub">${this.escapeHtml(localizedName)} · ${theme.label} · ${this.escapeHtml(localizedTwist)}</div>
           <div class="level-tile-stars">${starsHtml}</div>
@@ -1088,6 +1325,10 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
+          <div class="game-mode-tabs" role="tablist">
+            <button id="lvl-tab-sleeper" class="mode-tab ${!isRunner ? 'active' : ''}">${t.gameSleeperTab}</button>
+            <button id="lvl-tab-runner" class="mode-tab ${isRunner ? 'active' : ''}">${t.gameRunnerTab}</button>
+          </div>
           <div class="game-badge">${t.chooseNightBadge}</div>
           <h2>${t.selectNightTitle}</h2>
           <p class="subtitle">${t.selectNightSub}</p>
@@ -1097,14 +1338,34 @@ export class UIController {
       </div>
     `;
 
+    this.root.querySelector('#lvl-tab-sleeper')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.activeGame = 'sleeper';
+      storage.setActiveGame('sleeper');
+      this.renderLevelSelect('sleeper');
+    });
+
+    this.root.querySelector('#lvl-tab-runner')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.activeGame = 'runner';
+      storage.setActiveGame('runner');
+      this.renderLevelSelect('runner');
+    });
+
     this.root.querySelectorAll('.level-tile').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (this.isLaunching) return;
         const lvl = Number((btn as HTMLElement).dataset.level);
         if (!lvl) return;
-        audioEngine.unlock();
-        audioEngine.playUiClick();
-        await adManager.maybeShowInterstitial('start_night', lvl);
-        this.tryLaunchCampaign(lvl);
+        this.isLaunching = true;
+        try {
+          audioEngine.unlock();
+          audioEngine.playUiClick();
+          await adManager.maybeShowInterstitial('start_night', lvl);
+          this.tryLaunchCampaign(lvl, gameKind);
+        } finally {
+          this.isLaunching = false;
+        }
       });
     });
 
@@ -1121,8 +1382,8 @@ export class UIController {
       <div class="hud-bar">
         <div class="hud-group">
           <div id="hud-hearts" class="hud-pill">❤️❤️❤️❤️</div>
-          <div id="hud-goal" class="hud-pill">Night 1 · 0/8</div>
-          <button id="hud-ammo" class="hud-pill hud-ammo-btn" type="button" title="${is3d ? 'Tap or Space to Swing Bat' : 'Tap or press R to reload'}">${is3d ? '⚡ BAT CHARGE 0%' : '🔸🔸🔸🔸🔸🔸'}</button>
+          <div id="hud-goal" class="hud-pill"><div class="hud-goal-stack"><span id="hud-goal-text">${is3d ? 'Run 1 · 0/13' : 'Night 1 · 0/8'}</span><span class="hud-goal-track"><span id="hud-goal-fill" class="hud-goal-fill" style="width:0%"></span></span></div></div>
+          <button id="hud-ammo" class="hud-pill hud-ammo-btn" type="button" title="${is3d ? 'Tap or Space to Swing Bat' : 'Tap or press R to reload'}"><span id="hud-ammo-text">${is3d ? '⚡ BAT CHARGE 0%' : '🔸🔸🔸🔸🔸🔸'}</span></button>
         </div>
         <div class="hud-group" style="align-items:flex-end">
           <div class="hud-actions">
@@ -1134,12 +1395,12 @@ export class UIController {
         </div>
       </div>
       <div class="hud-center-info">
+        <div id="hud-mechanic" class="hud-mechanic-pill"></div>
         <div id="hud-boss-wrap" class="boss-bar-wrap hidden">
           <div id="hud-boss-fill" class="boss-bar-fill" style="width:100%"></div>
         </div>
         <div id="hud-tags" class="powerup-tags"></div>
       </div>
-      <div id="hud-mechanic" class="hud-mechanic-pill"></div>
       <button id="hud-bat-btn" class="hud-bat-btn ${is3d ? '' : 'hidden'}" type="button">⚡ BAT SWING</button>
     `;
 
@@ -1221,29 +1482,32 @@ export class UIController {
     const starsHtml = '⭐'.repeat(s.stars) + '☆'.repeat(3 - s.stars);
     const rank = s.rank ?? 'B';
     const rankInfo = RANK_META[rank];
-    const nextCfg = getLevelConfig(s.levelId + 1);
+    const is3d = s.playStyle === 'runner3d' || this.activeMode === 'runner3d';
+    const gameKind: GameId = is3d ? 'runner' : 'sleeper';
+    const nextCfg = is3d ? getRunnerLevelConfig(s.levelId + 1) : getLevelConfig(s.levelId + 1);
     const nextTheme = getNightTheme(s.levelId + 1);
-    const nextName = t.nightNames[s.levelId + 1] ?? nextCfg.name;
+    const nextName = is3d ? nextCfg.name : (t.nightNames[s.levelId + 1] ?? nextCfg.name);
+    const curName = is3d ? s.levelName : (t.nightNames[s.levelId] ?? s.levelName);
 
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
           <div class="game-badge">${t.winBadge}</div>
-          <h2>${t.nightNames[s.levelId] ?? s.levelName} ${t.winTitleSuffix}</h2>
+          <h2>${this.escapeHtml(curName)} ${t.winTitleSuffix}</h2>
           <div class="rank-emblem" style="border-color:${rankInfo.color}">
             <strong style="color:${rankInfo.color}">RANK ${rank}</strong>
             <span>${this.escapeHtml(rankInfo.title)}</span>
           </div>
           <div class="stars-display">${starsHtml}</div>
-          <div class="goal-pill">Up Next: ${this.escapeHtml(nextName)} (${nextCfg.playStyle === 'runner3d' ? '⚡ 3D Bat' : '🎯 Sniper'} · ${nextTheme.label})</div>
-          <div class="stats-row">
+          <div class="goal-pill">Up Next: ${this.escapeHtml(nextName)} (${is3d ? '⚡ 3D Bat' : '🎯 Sniper'} · ${nextTheme.label})</div>
+          <div class="stats-row cols-4">
             <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
             <div class="stat-box"><strong>${s.accuracy}%</strong><span>Accuracy</span></div>
-            <div class="stat-box"><strong>${s.bulletsLeft ?? 0}/${s.totalBullets ?? 0}</strong><span>Bullets</span></div>
+            <div class="stat-box"><strong>${is3d ? `${s.kills}` : `${s.bulletsLeft ?? 0}/${s.totalBullets ?? 0}`}</strong><span>${is3d ? 'Zapped' : 'Par Shots'}</span></div>
             <div class="stat-box"><strong>+${s.coinsEarned} 🪙</strong><span>Coins</span></div>
           </div>
           <div class="btn-stack">
-            <button id="next-level-btn" class="btn-primary">${t.nextNightBtn} (${s.levelId + 1})</button>
+            <button id="next-level-btn" class="btn-primary">${is3d ? '⚡ NEXT 3D RUN' : t.nextNightBtn} (${s.levelId + 1})</button>
             ${adManager.hasRewardedAd() ? `<button id="double-coins-btn" class="btn-reward">DOUBLE COINS (+${s.coinsEarned}) — ${t.doubleCoinsBtn}</button>` : ''}
             <div class="btn-row">
               <button id="replay-level-btn" class="btn-secondary">REPLAY</button>
@@ -1256,14 +1520,20 @@ export class UIController {
     `;
 
     this.root.querySelector('#next-level-btn')?.addEventListener('click', async () => {
-      audioEngine.playUiClick();
-      await adManager.maybeShowInterstitial('next_night', s.levelId + 1);
-      this.tryLaunchCampaign(s.levelId + 1);
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      try {
+        audioEngine.playUiClick();
+        await adManager.maybeShowInterstitial('next_night', s.levelId + 1);
+        this.tryLaunchCampaign(s.levelId + 1, gameKind);
+      } finally {
+        this.isLaunching = false;
+      }
     });
 
     this.root.querySelector('#replay-level-btn')?.addEventListener('click', () => {
       audioEngine.playUiClick();
-      this.tryLaunchCampaign(s.levelId);
+      this.tryLaunchCampaign(s.levelId, gameKind);
     });
 
     this.root.querySelector('#clear-share-btn')?.addEventListener('click', () => {
@@ -1344,14 +1614,22 @@ export class UIController {
       }
     });
 
+    const retryGameKind: GameId =
+      s.playStyle === 'runner3d' || this.activeMode === 'runner3d' ? 'runner' : 'sleeper';
+
     this.root.querySelector('#retry-btn')?.addEventListener('click', async () => {
-      audioEngine.playUiClick();
-      await adManager.maybeShowInterstitial('game_over', s.levelId);
-      if (s.mode === 'endless') {
-        this.setActiveMode('sniper');
-        this.engine.startEndlessMode();
-      } else {
-        this.tryLaunchCampaign(s.levelId);
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      try {
+        audioEngine.playUiClick();
+        await adManager.maybeShowInterstitial('game_over', s.levelId);
+        if (s.mode === 'endless') {
+          this.launchEndlessForGame(retryGameKind);
+        } else {
+          this.tryLaunchCampaign(s.levelId, retryGameKind);
+        }
+      } finally {
+        this.isLaunching = false;
       }
     });
 

@@ -9,7 +9,7 @@ const config: CapacitorConfig = {
   },
   plugins: {
     AdMob: {
-      initializeForTesting: true,
+      initializeForTesting: false,
     },
   },
 };

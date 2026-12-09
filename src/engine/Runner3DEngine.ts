@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { getLevelConfig, POWER_UP_META, type LevelConfig } from '../config/levels';
+import { POWER_UP_META, getRunnerLevelConfig, type LevelConfig } from '../config/levels';
 import { getStrings } from '../config/i18n';
+import { getRunnerCharacter, type RunnerCharacterId } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
 import { storage } from '../services/Storage';
@@ -68,18 +69,21 @@ export class Runner3DEngine {
   private camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 140);
 
   private rafId = 0;
+  private suspended = true;
   private lastFrameAt = 0;
   private elapsedSec = 0;
   private hudSyncTimer = 0;
   private phase: GamePhase = 'menu';
   private mode: 'campaign' | 'endless' = 'campaign';
-  private level: LevelConfig = getLevelConfig(2);
+  private level: LevelConfig = getRunnerLevelConfig(1);
+  private heroId: RunnerCharacterId = 'grandpa';
 
   // Player state
   private runnerGroup = new THREE.Group();
   private legL!: THREE.Mesh;
   private legR!: THREE.Mesh;
   private armL!: THREE.Mesh;
+  private capeMesh: THREE.Mesh | null = null;
   private batPivot = new THREE.Group();
   private batGlowLight!: THREE.PointLight;
   private slashArcMesh!: THREE.Mesh;
@@ -120,6 +124,7 @@ export class Runner3DEngine {
   // Controls
   private keysHeld = { left: false, right: false };
   private pointerDown = false;
+  private activePointerId: number | null = null;
   private downScreenX = 0;
   private downPlayerX = 0;
   private downTime = 0;
@@ -168,21 +173,41 @@ export class Runner3DEngine {
 
     this.initRendererSafely();
     this.buildEnvironment();
-    this.buildRunnerHero();
+    this.heroId = storage.getSelectedCharacter();
+    this.buildRunnerHero(this.heroId);
     this.bindEvents();
     this.resize();
     this.lastFrameAt = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  setSuspended(suspended: boolean): void {
+    if (this.suspended === suspended) return;
+    this.suspended = suspended;
+    if (suspended) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.pointerDown = false;
+      this.activePointerId = null;
+      this.keysHeld = { left: false, right: false };
+    } else {
+      this.resize();
+      if (!this.rafId) {
+        this.lastFrameAt = performance.now();
+        this.rafId = requestAnimationFrame(this.loop);
+      }
+    }
   }
 
   private initRendererSafely(): void {
     try {
       const r = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: true,
+        antialias: (window.devicePixelRatio || 1) <= 1.5,
         powerPreference: 'high-performance',
       });
-      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer = r;
     } catch {
       this.renderer = null;
@@ -259,49 +284,138 @@ export class Runner3DEngine {
     }
   }
 
-  private buildRunnerHero(): void {
+  private buildRunnerHero(charId: RunnerCharacterId): void {
+    this.scene.remove(this.runnerGroup);
     this.runnerGroup = new THREE.Group();
+    this.capeMesh = null;
 
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf5c29b, roughness: 0.7 });
-    const pajamaMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.65 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.75 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 });
+    const char = getRunnerCharacter(charId);
+    const skinMat = new THREE.MeshStandardMaterial({ color: char.skinColor, roughness: 0.7 });
+    const outfitMat = new THREE.MeshStandardMaterial({ color: char.outfitColor, roughness: 0.65 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: char.accentColor, roughness: 0.72 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: char.hairColor, roughness: 0.6 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
 
-    // Torso
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.85, 0.44), pajamaMat);
+    // Torso (wider skirt/kurti flare for lady, slightly shorter athletic scale for kid)
+    const isKid = char.style === 'kid';
+    if (isKid) {
+      this.runnerGroup.scale.setScalar(0.86);
+    } else {
+      this.runnerGroup.scale.setScalar(1);
+    }
+    const torsoW = char.style === 'lady' ? 0.7 : 0.74;
+    const torsoH = char.style === 'lady' ? 0.92 : 0.85;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, torsoH, 0.44), outfitMat);
     torso.position.y = 1.15;
     this.runnerGroup.add(torso);
 
-    // Head + silver hair + glasses + mustache
+    if (char.style === 'lady') {
+      const flare = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.5, 10), outfitMat);
+      flare.position.y = 0.82;
+      const sash = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.48), accentMat);
+      sash.position.y = 1.05;
+      sash.rotation.z = 0.18;
+      this.runnerGroup.add(flare, sash);
+    } else if (char.style === 'hero' || char.style === 'ninja') {
+      const cloak = new THREE.Mesh(
+        new THREE.BoxGeometry(0.68, char.style === 'hero' ? 1.02 : 0.78, 0.08),
+        new THREE.MeshStandardMaterial({ color: char.accentColor, roughness: 0.55 })
+      );
+      cloak.position.set(0, 1.08, 0.28);
+      cloak.rotation.x = 0.25;
+      this.capeMesh = cloak;
+      this.runnerGroup.add(cloak);
+    }
+
+    // Head + distinctive hair / cap / visor / mask
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), skinMat);
     head.position.y = 1.88;
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
-    hair.position.y = 1.94;
-    const specs = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.12), darkMat);
-    specs.position.set(0, 1.9, -0.27);
-    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.08), hairMat);
-    mustache.position.set(0, 1.77, -0.3);
-    this.runnerGroup.add(head, hair, specs, mustache);
+    this.runnerGroup.add(head);
+
+    if (char.style === 'grandpa') {
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
+      hair.position.y = 1.94;
+      const specs = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.12), darkMat);
+      specs.position.set(0, 1.9, -0.27);
+      const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.08), hairMat);
+      mustache.position.set(0, 1.77, -0.3);
+      this.runnerGroup.add(hair, specs, mustache);
+    } else if (char.style === 'kid') {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), accentMat);
+      dome.position.y = 1.94;
+      // Backwards gamer cap brim facing camera (+Z)
+      const backBrim = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.32), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+      backBrim.position.set(0, 1.98, 0.24);
+      this.runnerGroup.add(dome, backBrim);
+    } else if (char.style === 'young') {
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+      hair.position.y = 1.95;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.34), accentMat);
+      cap.position.set(0, 2.04, -0.18);
+      this.runnerGroup.add(hair, cap);
+    } else if (char.style === 'lady') {
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), hairMat);
+      hair.position.y = 1.93;
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), hairMat);
+      bun.position.set(0, 2.05, 0.28);
+      const bindi = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2a55 }));
+      bindi.position.set(0, 1.93, -0.32);
+      this.runnerGroup.add(hair, bun, bindi);
+    } else if (char.style === 'cyber') {
+      const helmet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.36, 14, 12),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3, metalness: 0.7 })
+      );
+      helmet.position.y = 1.9;
+      const neonVisor = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.15, 0.16), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+      neonVisor.position.set(0, 1.9, -0.28);
+      this.runnerGroup.add(helmet, neonVisor);
+    } else if (char.style === 'ninja') {
+      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12), outfitMat);
+      hood.position.y = 1.9;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.56), accentMat);
+      band.position.y = 2.01;
+      const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.12), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+      eyes.position.set(0, 1.91, -0.29);
+      this.runnerGroup.add(hood, band, eyes);
+    } else if (char.style === 'disco') {
+      const afro = new THREE.Mesh(new THREE.SphereGeometry(0.4, 14, 12), hairMat);
+      afro.position.set(0, 2.04, 0.02);
+      const shades = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.13, 0.12),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+      );
+      shades.position.set(0, 1.9, -0.28);
+      this.runnerGroup.add(afro, shades);
+    } else {
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+      hair.position.y = 1.94;
+      const visor = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.13, 0.14),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
+      visor.position.set(0, 1.91, -0.28);
+      this.runnerGroup.add(hair, visor);
+    }
 
     // Legs
     const legGeo = new THREE.BoxGeometry(0.24, 0.72, 0.24);
-    this.legL = new THREE.Mesh(legGeo, pantsMat);
+    this.legL = new THREE.Mesh(legGeo, accentMat);
     this.legL.position.set(-0.19, 0.36, 0);
-    this.legR = new THREE.Mesh(legGeo, pantsMat);
+    this.legR = new THREE.Mesh(legGeo, accentMat);
     this.legR.position.set(0.19, 0.36, 0);
     this.runnerGroup.add(this.legL, this.legR);
 
     // Left Arm
-    this.armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.2), pajamaMat);
+    this.armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.2), outfitMat);
     this.armL.position.set(-0.5, 1.2, 0);
     this.runnerGroup.add(this.armL);
 
-    // Right Arm + Electric Mosquito Bat
+    // Right Arm + Electric Mosquito Bat themed to hero!
     this.batPivot = new THREE.Group();
     this.batPivot.position.set(0.52, 1.25, -0.1);
 
-    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.2), pajamaMat);
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.2), outfitMat);
     armR.position.set(0, -0.1, -0.18);
     armR.rotation.x = Math.PI * 0.35;
     this.batPivot.add(armR);
@@ -317,8 +431,8 @@ export class Runner3DEngine {
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(0.42, 0.055, 8, 20),
       new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0ea5e9,
+        color: char.batColor,
+        emissive: char.batColor,
         emissiveIntensity: 1.5,
       })
     );
@@ -330,7 +444,7 @@ export class Runner3DEngine {
     const meshCore = new THREE.Mesh(
       new THREE.CircleGeometry(0.38, 16),
       new THREE.MeshBasicMaterial({
-        color: 0x7dd3fc,
+        color: char.batColor,
         transparent: true,
         opacity: 0.35,
         side: THREE.DoubleSide,
@@ -341,7 +455,7 @@ export class Runner3DEngine {
     meshCore.position.set(0, 0.14, -1.25);
     this.batPivot.add(meshCore);
 
-    this.batGlowLight = new THREE.PointLight(0x38bdf8, 1.6, 7);
+    this.batGlowLight = new THREE.PointLight(char.batColor, 1.6, 7);
     this.batGlowLight.position.set(0, 0.4, -1.2);
     this.batPivot.add(this.batGlowLight);
 
@@ -350,7 +464,7 @@ export class Runner3DEngine {
     // 360-degree Electric Swing Slash Ring attached to runner
     this.slashArcMesh = new THREE.Mesh(
       new THREE.TorusGeometry(1.75, 0.09, 8, 28, Math.PI * 1.45),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0 })
+      new THREE.MeshBasicMaterial({ color: char.batColor, transparent: true, opacity: 0 })
     );
     this.slashArcMesh.rotation.x = Math.PI / 2;
     this.slashArcMesh.position.y = 1.25;
@@ -370,15 +484,28 @@ export class Runner3DEngine {
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse' || !this.pointerDown) return;
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     this.pointerDown = false;
-    if (this.phase !== 'playing') return;
+    this.activePointerId = null;
+    if (this.phase !== 'playing' || this.suspended) return;
     if (!this.didDrag || performance.now() - this.downTime < 220) {
       this.swingElectricBat();
     }
   };
 
+  private handlePointerCancel = (): void => {
+    this.pointerDown = false;
+    this.activePointerId = null;
+  };
+
+  private handleBlur = (): void => {
+    this.pointerDown = false;
+    this.activePointerId = null;
+    this.keysHeld = { left: false, right: false };
+  };
+
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.suspended) return;
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.keysHeld.left = true;
     if (e.code === 'ArrowRight' || e.code === 'KeyD') this.keysHeld.right = true;
     if (e.code === 'Space' && !e.repeat) {
@@ -395,9 +522,10 @@ export class Runner3DEngine {
 
   private bindEvents(): void {
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'playing') return;
+      if (this.phase !== 'playing' || this.suspended) return;
       audioEngine.unlock();
       this.pointerDown = true;
+      this.activePointerId = e.pointerId;
       this.downScreenX = e.clientX;
       this.downPlayerX = this.targetX;
       this.downTime = performance.now();
@@ -408,14 +536,14 @@ export class Runner3DEngine {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (this.phase !== 'playing') return;
+      if (this.phase !== 'playing' || this.suspended) return;
       if (e.pointerType === 'mouse') {
         const rect = this.canvas.getBoundingClientRect();
         const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
         this.targetX = Math.max(-3.1, Math.min(3.1, nx * 3.2));
         return;
       }
-      if (!this.pointerDown) return;
+      if (!this.pointerDown || (this.activePointerId !== null && e.pointerId !== this.activePointerId)) return;
       const dx = e.clientX - this.downScreenX;
       if (Math.abs(dx) > 10) this.didDrag = true;
       const rect = this.canvas.getBoundingClientRect();
@@ -424,6 +552,8 @@ export class Runner3DEngine {
     });
 
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerCancel);
+    window.addEventListener('blur', this.handleBlur);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
   }
@@ -433,7 +563,7 @@ export class Runner3DEngine {
   }
 
   resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
@@ -446,9 +576,10 @@ export class Runner3DEngine {
 
   startCampaignLevel(levelId: number, options?: StartRunOptions): void {
     this.mode = 'campaign';
-    this.level = getLevelConfig(levelId);
+    this.level = getRunnerLevelConfig(levelId);
     this.resetRun(options);
     this.phase = 'playing';
+    this.setSuspended(false);
     audioEngine.playMeme('memeChalo', true);
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
@@ -457,7 +588,7 @@ export class Runner3DEngine {
   startEndlessMode(options?: StartRunOptions): void {
     this.mode = 'endless';
     this.level = {
-      ...getLevelConfig(2),
+      ...getRunnerLevelConfig(2),
       id: 99,
       name: '3D Endless Bat Blitz',
       playStyle: 'runner3d',
@@ -466,6 +597,7 @@ export class Runner3DEngine {
     };
     this.resetRun(options);
     this.phase = 'playing';
+    this.setSuspended(false);
     audioEngine.playMeme('memeChalo', true);
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
@@ -584,6 +716,11 @@ export class Runner3DEngine {
 
   private resetRun(options?: StartRunOptions): void {
     this.clearEntities();
+    const desiredHero = storage.getSelectedCharacter();
+    if (desiredHero !== this.heroId) {
+      this.heroId = desiredHero;
+      this.buildRunnerHero(desiredHero);
+    }
     this.maxHearts = this.level.maxHearts + (options?.extraHeart ? 1 : 0);
     this.hearts = this.maxHearts;
     this.kills = 0;
@@ -618,10 +755,20 @@ export class Runner3DEngine {
   }
 
   private applyBiomeColors(): void {
-    const id = this.level.id;
-    const bgHex = id === 4 ? 0x081a2c : id === 6 ? 0x160a2e : id === 9 ? 0x1d1130 : 0x091024;
-    this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.FogExp2(bgHex, 0.022);
+    const palette = [
+      0x091024, 0x081a2c, 0x160a2e, 0x0b1f29, 0x220c1e, 0x0d1b36, 0x1e0e38, 0x0a1c26, 0x1d1130, 0x290c1a,
+    ];
+    const bgHex = palette[(Math.max(1, this.level.id) - 1) % palette.length];
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(bgHex);
+    } else {
+      this.scene.background = new THREE.Color(bgHex);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(bgHex);
+    } else {
+      this.scene.fog = new THREE.FogExp2(bgHex, 0.022);
+    }
   }
 
   private clearEntities(): void {
@@ -745,6 +892,10 @@ export class Runner3DEngine {
   }
 
   private loop = (now: number): void => {
+    if (this.suspended) {
+      this.rafId = 0;
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameAt) / 1000));
     this.lastFrameAt = now;
     this.elapsedSec += dt;
@@ -776,6 +927,9 @@ export class Runner3DEngine {
     this.legL.rotation.x = Math.sin(stride) * 0.72;
     this.legR.rotation.x = -Math.sin(stride) * 0.72;
     this.armL.rotation.x = -Math.sin(stride) * 0.55;
+    if (this.capeMesh) {
+      this.capeMesh.rotation.x = 0.25 + Math.sin(stride * 1.4) * 0.14;
+    }
 
     // Electric Bat swing & slash ring animation
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
@@ -997,10 +1151,11 @@ export class Runner3DEngine {
     const stars = heartRatio >= 0.75 ? 3 : heartRatio >= 0.45 ? 2 : 1;
     const rank = computeWinningRank(acc, Math.max(0, this.level.bulletBudget - this.totalSwings), this.level.bulletBudget, this.hearts, this.maxHearts);
     const coins = computeCampaignCoins(this.kills, stars, RANK_META[rank].bonusCoins);
-    storage.recordLevelWin(this.level.id, this.score, stars, this.kills, acc, rank);
+    storage.recordRunnerWin(this.level.id, this.score, stars, this.kills, acc, rank);
 
     this.callbacks.onPhaseChange('level_clear', {
       mode: 'campaign',
+      playStyle: 'runner3d',
       levelId: this.level.id,
       levelName: this.level.name,
       score: this.score,
@@ -1028,12 +1183,13 @@ export class Runner3DEngine {
     const acc = this.totalSwings > 0 ? Math.min(100, Math.round((this.hitSwings / this.totalSwings) * 100)) : 0;
     const remaining = this.mode === 'campaign' ? Math.max(1, this.level.targetKills - this.kills) : 0;
     if (this.mode === 'endless') {
-      storage.recordEndlessRun(this.score, this.kills, acc);
+      storage.recordRunnerEndless(this.score, this.kills, acc);
     } else {
       storage.consumeStaminaOnLoss(this.level.id, acc);
     }
     this.callbacks.onPhaseChange('game_over', {
       mode: this.mode,
+      playStyle: 'runner3d',
       levelId: this.level.id,
       levelName: this.level.name,
       score: this.score,
@@ -1091,7 +1247,10 @@ export class Runner3DEngine {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerCancel);
+    window.removeEventListener('blur', this.handleBlur);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     audioEngine.stopBuzz();

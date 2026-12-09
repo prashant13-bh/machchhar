@@ -74,6 +74,9 @@ class CDPClient {
 }
 
 async function launchChrome(port = 9231) {
+  try {
+    fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
+  } catch {}
   fs.mkdirSync(PROFILE_DIR, { recursive: true });
   const proc = spawn(
     CHROME_PATH,
@@ -95,7 +98,7 @@ async function launchChrome(port = 9231) {
       if (page?.webSocketDebuggerUrl) {
         return { proc, cdp: new CDPClient(page.webSocketDebuggerUrl) };
       }
-    } catch {}
+    } catch { }
     await new Promise((r) => setTimeout(r, 150));
   }
   proc.kill();
@@ -204,7 +207,7 @@ async function main() {
       `Menu card bottom (${footerBottom}) must stay above 76px AdMob banner on 412x892`
     );
 
-    // Check compact 360x640 viewport keeps AdMob safe bottom clearance
+    // Check compact 360x640 viewport keeps AdMob safe bottom clearance & single-row header clear of card
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 360,
       height: 640,
@@ -217,9 +220,12 @@ async function main() {
       `(() => {
         const dock = document.querySelector('.screen-backdrop.menu-dock');
         const card = document.querySelector('.screen-backdrop.menu-dock .card');
+        const bar = document.querySelector('.hud-bar');
         return {
           padBottom: parseFloat(getComputedStyle(dock).paddingBottom),
           cardBottom: card.getBoundingClientRect().bottom,
+          barBottom: bar.getBoundingClientRect().bottom,
+          cardTop: card.getBoundingClientRect().top,
         };
       })()`
     );
@@ -228,9 +234,33 @@ async function main() {
       `Compact 360x640 menu-dock paddingBottom (${compactMetrics.padBottom}) must reserve AdMob space`
     );
     assert.ok(
+      compactMetrics.cardTop >= compactMetrics.barBottom - 1,
+      `Compact 360x640 cardTop (${compactMetrics.cardTop}) must clear header bar (${compactMetrics.barBottom})`
+    );
+    assert.ok(
       compactMetrics.cardBottom <= 640 - 76 + 1 || compactMetrics.padBottom >= 90,
       'Compact 360x640 must clear 76px AdMob banner'
     );
+
+    // Check Levels cards on 360x640 never horizontally overlap inside .level-tile-head
+    await evalJs(cdp, `document.getElementById('levels-btn').click()`);
+    await waitForEl(cdp, 'back-menu-btn');
+    const levelCardNoOverlap = await evalJs(
+      cdp,
+      `(() => {
+        const heads = Array.from(document.querySelectorAll('.level-tile-head'));
+        return heads.every((h) => {
+          const kids = h.querySelectorAll('span');
+          if (kids.length < 2) return true;
+          const a = kids[0].getBoundingClientRect();
+          const b = kids[1].getBoundingClientRect();
+          return a.right <= b.left + 1 || a.bottom <= b.top + 1;
+        });
+      })()`
+    );
+    assert.equal(levelCardNoOverlap, true, 'Level card header badges must never overlap on 360px Android');
+    await evalJs(cdp, `document.getElementById('back-menu-btn').click()`);
+    await waitForEl(cdp, 'play-btn');
 
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 412,
@@ -334,8 +364,25 @@ async function main() {
     await sleep(150);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('play-btn'))`), true);
 
-    // 5b. Launch 1-tap 3D Electric Bat Chase from hero button
-    await evalJs(cdp, `document.getElementById('play-3d-btn').click()`);
+    // 5b. Switch to Game 2 (3D Run & Bat), open All-Age Hero Avatar Gallery Modal, unlock Cyber Bhai, and launch 3D Chase
+    await evalJs(cdp, `document.getElementById('tab-runner-btn').click()`);
+    await waitForEl(cdp, 'hero-picker-row');
+    await evalJs(cdp, `document.querySelector('.hero-chip[data-hero="kid"]').click()`);
+    await sleep(60);
+    assert.equal(
+      await evalJs(cdp, `document.querySelector('.hero-chip[data-hero="kid"]').classList.contains('active')`),
+      true
+    );
+    await evalJs(cdp, `document.getElementById('open-heroes-btn').click()`);
+    await waitForEl(cdp, 'heroes-play-btn');
+    assert.equal(await evalJs(cdp, `document.querySelectorAll('.hero-card').length`), 8);
+    await evalJs(cdp, `document.querySelector('.hero-card[data-gallery-hero="cyber"]').click()`);
+    await sleep(80);
+    assert.equal(
+      await evalJs(cdp, `document.querySelector('.hero-card[data-gallery-hero="cyber"]').classList.contains('active')`),
+      true
+    );
+    await evalJs(cdp, `document.getElementById('heroes-play-btn').click()`);
     await sleep(260);
     assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('runner-canvas').classList.contains('hidden')`), true);
@@ -347,6 +394,10 @@ async function main() {
     await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
     await sleep(150);
     assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), false);
+    // Verify Game 2 stays on Runner tab cleanly & switch back cleanly to Game 1 (Sleep Watch)
+    await waitForEl(cdp, 'play-3d-btn');
+    await evalJs(cdp, `document.getElementById('tab-sleeper-btn').click()`);
+    await waitForEl(cdp, 'play-btn');
 
     // 6. Verify Desktop (1280x800) wide theater layout, light theme & language switch
     await evalJs(cdp, `localStorage.clear()`);
@@ -390,9 +441,10 @@ async function main() {
 
     console.log('E2E UI, loading screen, mobile dark + desktop light theme, and gameplay flow checks passed!');
   } finally {
-    cdp.close();
-    proc.kill();
-    server.close();
+    try { cdp.close(); } catch {}
+    try { proc.kill('SIGKILL'); } catch {}
+    try { server.closeAllConnections?.(); server.close(); } catch {}
+    try { fs.rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}
   }
 }
 

@@ -72,7 +72,14 @@ import {
 } from '../src/engine/GameRules';
 import { getStrings } from '../src/config/i18n';
 import { AD_CONFIG, getActiveAndroidAdIds } from '../src/config/ads';
-import { getLevelConfig, getNightTheme, TOTAL_CAMPAIGN_LEVELS } from '../src/config/levels';
+import {
+  TOTAL_CAMPAIGN_LEVELS,
+  TOTAL_RUNNER_LEVELS,
+  getLevelConfig,
+  getNightTheme,
+  getRunnerLevelConfig,
+} from '../src/config/levels';
+import { RUNNER_CHARACTERS } from '../src/config/profile';
 import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService } from '../src/services/Storage';
 import { GameEngine } from '../src/engine/GameEngine';
 import { Runner3DEngine } from '../src/engine/Runner3DEngine';
@@ -644,34 +651,93 @@ test('GameEngine: strict aim-only hit detection, side miss, and finite level bul
   engine.destroy();
 });
 
-test('Levels & Runner3DEngine: 3D Electric Bat Chase assigned to Nights 2, 4, 6, 9 and lifecycle safe', () => {
+test('Levels & Runner3DEngine: two separate games, selectable hero avatars, and suspend lifecycle', () => {
   memStorage.clear();
-  for (const id of [2, 4, 6, 9]) {
-    assert.equal(getLevelConfig(id).playStyle, 'runner3d', `Night ${id} should use 3D Electric Bat Chase`);
+  for (let id = 1; id <= TOTAL_CAMPAIGN_LEVELS; id++) {
+    assert.equal(getLevelConfig(id).playStyle, 'sniper', `Sleeper Night ${id} should use sniper`);
   }
-  for (const id of [1, 3, 5, 7, 8, 10]) {
-    assert.equal(getLevelConfig(id).playStyle, 'sniper', `Night ${id} should use Bedroom Sniper`);
+  for (let id = 1; id <= TOTAL_RUNNER_LEVELS; id++) {
+    assert.equal(getRunnerLevelConfig(id).playStyle, 'runner3d', `Runner Stage ${id} should use runner3d`);
   }
 
+  // Hero characters: 8 age-diverse avatars; Grandpa, Kid, Young, Lady free; Cyber/Disco/Ninja/Hero unlock with coins
+  assert.equal(RUNNER_CHARACTERS.length, 8);
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'grandpa' && c.cost === 0));
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'kid' && c.cost === 0));
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'young' && c.cost === 0));
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'lady' && c.cost === 0));
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'cyber' && c.cost === 60));
+  assert.ok(RUNNER_CHARACTERS.some((c) => c.id === 'ninja' && c.cost === 140));
+
+  const store = new StorageService();
+  assert.equal(store.getSelectedCharacter(), 'grandpa');
+  assert.equal(store.buyOrSelectCharacter('kid').action, 'selected');
+  assert.equal(store.buyOrSelectCharacter('young').action, 'selected');
+  assert.equal(store.buyOrSelectCharacter('lady').action, 'selected');
+  assert.equal(store.getSelectedCharacter(), 'lady');
+  assert.equal(store.buyOrSelectCharacter('hero').action, 'insufficient');
+  store.addCoins(160);
+  assert.equal(store.buyOrSelectCharacter('hero').action, 'bought');
+
+  // Security sanitization check against corrupted/tampered localStorage
+  memStorage.setItem(
+    'sleep_swatter_save_v2',
+    JSON.stringify({
+      coins: -999,
+      stamina: 999,
+      highestUnlockedLevel: -5,
+      selectedCharacter: 'xss<script>',
+      equippedSkin: 'invalid_skin',
+      achievements: ['first_swat', '<img src=x onerror=alert(1)>'],
+    })
+  );
+  const sanitized = new StorageService();
+  assert.equal(sanitized.getData().coins, 0);
+  assert.equal(sanitized.getData().stamina, MAX_STAMINA);
+  assert.equal(sanitized.getData().highestUnlockedLevel, 1);
+  assert.equal(sanitized.getSelectedCharacter(), 'grandpa');
+  assert.equal(sanitized.getData().equippedSkin, 'classic');
+  assert.deepEqual(sanitized.getData().achievements, ['first_swat']);
+
   let lastHud: { playStyle?: string; levelId: number } | undefined;
+  let clearSummary: { playStyle?: string; levelId: number } | undefined;
   const canvas = createMockCanvas();
   const runner = new Runner3DEngine(canvas, {
-    onPhaseChange: () => { },
+    onPhaseChange: (phase, summary) => {
+      if (phase === 'level_clear' && summary) {
+        clearSummary = { playStyle: summary.playStyle, levelId: summary.levelId };
+      }
+    },
     onHudUpdate: (hud) => {
       lastHud = { playStyle: hud.playStyle, levelId: hud.levelId };
     },
   });
 
-  runner.startCampaignLevel(2);
+  runner.startCampaignLevel(1);
   assert.equal(runner.getPhase(), 'playing');
   assert.equal(lastHud?.playStyle, 'runner3d');
-  assert.equal(lastHud?.levelId, 2);
+  assert.equal(lastHud?.levelId, 1);
 
   runner.swingElectricBat();
   runner.pause();
   assert.equal(runner.getPhase(), 'paused');
   runner.resume();
   assert.equal(runner.getPhase(), 'playing');
+  runner.setSuspended(true);
+  runner.setSuspended(false);
+
+  // Trigger win on Run 1 and assert Run 1 summary strictly stays 'runner3d' for Next Run 2
+  const runnerInternal = runner as unknown as { triggerWin: () => void };
+  runnerInternal.triggerWin();
+  assert.equal(runner.getPhase(), 'level_clear');
+  assert.equal(clearSummary?.playStyle, 'runner3d');
+  assert.equal(clearSummary?.levelId, 1);
+
+  runner.startCampaignLevel(2);
+  assert.equal(runner.getPhase(), 'playing');
+  assert.equal(lastHud?.playStyle, 'runner3d');
+  assert.equal(lastHud?.levelId, 2);
+
   runner.returnToMenu();
   assert.equal(runner.getPhase(), 'menu');
   runner.destroy();

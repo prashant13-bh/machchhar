@@ -6,8 +6,12 @@ export interface LocalizedStrings {
   langButtonLabel: string;
   brandTitle: string;
   brandTagline: string;
+  gameSleeperTab: string;
+  gameRunnerTab: string;
   playNightPrefix: string;
+  playRunnerPrefix: string;
   play3dChaseBtn: string;
+  chooseRunnerHero: string;
   bulletsBadgeSuffix: string;
   nightsBtn: string;
   endlessBtn: string;
@@ -50,8 +54,12 @@ const STRINGS: Record<GameLang, LocalizedStrings> = {
     langButtonLabel: '🇮🇳 हिं',
     brandTitle: 'Machchhar',
     brandTagline: 'RAAT KA DAAKU',
+    gameSleeperTab: '😴 Sleep Watch',
+    gameRunnerTab: '⚡ 3D Run & Bat',
     playNightPrefix: '▶ PLAY NIGHT',
+    playRunnerPrefix: '⚡ START 3D RUN',
     play3dChaseBtn: '⚡ 3D BAT CHASE',
+    chooseRunnerHero: 'CHOOSE YOUR 3D HERO',
     bulletsBadgeSuffix: 'PAR SHOTS',
     nightsBtn: 'NIGHTS',
     endlessBtn: 'ENDLESS',
@@ -102,8 +110,12 @@ const STRINGS: Record<GameLang, LocalizedStrings> = {
     langButtonLabel: 'ಕನ್ನಡ',
     brandTitle: 'ಸೊಳ್ಳೆ · Sulle',
     brandTagline: 'ರಾತ್ರಿ ಕಳ್ಳ · RAATRI KALLA',
+    gameSleeperTab: '😴 ಅಜ್ಜನ ನಿದ್ದೆ · Sleep',
+    gameRunnerTab: '⚡ 3D ರನ್ ಬ್ಯಾಟ್ · Chase',
     playNightPrefix: '▶ ಆಟ ಶುರು · NIGHT',
+    playRunnerPrefix: '⚡ 3D ಓಟ ಶುರು · RUN',
     play3dChaseBtn: '⚡ 3D ಬ್ಯಾಟ್ ಚೇಸ್!',
+    chooseRunnerHero: 'ಹೀರೋ ಆಯ್ಕೆ · PICK HERO',
     bulletsBadgeSuffix: 'PAR SHOTS',
     nightsBtn: 'ರಾತ್ರಿಗಳು · NIGHTS',
     endlessBtn: 'ENDLESS',
@@ -149,26 +161,26 @@ const STRINGS: Record<GameLang, LocalizedStrings> = {
     },
     nightNames: {
       1: 'Night 1: ಮೊದಲ ಸೊಳ್ಳೆ · Snipe',
-      2: 'Night 2: 3D ಹಾಸ್ಟೆಲ್ ಬ್ಯಾಟ್ ರನ್!',
+      2: 'Night 2: ಕತ್ತಲೆ ಕೋಣೆ ಟಾರ್ಚ್',
       3: 'Night 3: ಡಿಜೆ ಸೊಳ್ಳೆ ಕಛೇರಿ',
-      4: 'Night 4: 3D ಮಳೆ ಟೆರೇಸ್ ಚೇಸ್!',
+      4: 'Night 4: ಮಳೆಗಾಲ ಫ್ಯಾನ್ ಗಾಳಿ',
       5: 'Night 5: ಸೊಳ್ಳೆ ರಾಜ & ಗಾರ್ಡ್ಸ್',
-      6: 'Night 6: 3D ನಿಯಾನ್ ಬೀದಿ ಬ್ಲಿಟ್ಜ್!',
-      7: 'Night 7: ಹಲ್ಲಿ & ಕಾಯಿನ್ ಸ್ಪ್ಲಿಟ್ಟರ್',
-      8: 'Night 8: ಫ್ಯಾನ್ & ಅಲಾರಾಂ ಕಂಟ್ರೋಲ್',
-      9: 'Night 9: 3D ಸ್ಕೈಬ್ರಿಡ್ಜ್ ರಾಂಪೇಜ್!',
+      6: 'Night 6: ಹಲ್ಲಿ ಗೆಳತಿ ಸಹಾಯ',
+      7: 'Night 7: ಕಾಯಿನ್ ಸ್ಪ್ಲಿಟ್ಟರ್ಸ್',
+      8: 'Night 8: ಅಲಾರಾಂ ಸ್ನೂಜ್ ಫ್ರೀಜ್',
+      9: 'Night 9: ಡಿಸ್ಕೋ ಸ್ವಾರ್ಮ್ ಫೀವರ್',
       10: 'Night 10: ಮಹಾರಾಜ ಡ್ರಾಕುಲಾ',
     },
     nightTwists: {
       1: '🎯 ನಿಖರ ಗುರಿ · ಸೈಡ್ ಹೊಡೆತ ಮಿಸ್!',
-      2: '🏏⚡ 3D ರನ್ & ಎಲೆಕ್ಟ್ರಿಕ್ ಬ್ಯಾಟ್! ಟ್ಯಾಪ್ ಮಾಡಿ ಹೊಡಿ!',
+      2: '🔦 ಕತ್ತಲೆ ಮೋಡ್ · ಲ್ಯಾಂಪ್ ಆನ್ ಮಾಡಿ!',
       3: '🎵 ಡಿಜೆ ಸೊಳ್ಳೆ ಹೊಡೆದ್ರೆ +300 ಮೈಕ್ ಡ್ರಾಪ್!',
-      4: '🏏⚡ 3D ರೂಫ್ ರನ್ · ಹಿಂದೆ ಬರೋ ಸೊಳ್ಳೆ ಬ್ಯಾಟ್ ಮಾಡು!',
+      4: '🌀 ಗಾಳಿಯ ದಿಕ್ಕು ಬದಲಾಗುತ್ತೆ · ಫ್ಯಾನ್ ಹೊಡಿ!',
       5: '👑 ರಾಜನ ಶೀಲ್ಡ್ ಮುರಿಯಲು ಗಾರ್ಡ್ಸ್ ಹೊಡಿ!',
-      6: '🏏⚡ 3D ಸ್ಟ್ರೀಟ್ ರನ್ · 100% ಶಾಕ್‌ವೇವ್ ಚಾರ್ಜ್!',
-      7: '🦎 ಹಲ್ಲಿ ಸ್ನೇಹಿ + 🦠 ಕಾಯಿನ್ ಸ್ಪ್ಲಿಟ್ಟರ್!',
-      8: '🌀 ಫ್ಯಾನ್ ಗಾಳಿ · ⏰ ಅಲಾರಾಂ ಫ್ರೀಜ್!',
-      9: '🏏⚡ 3D ಮೆಗಾ ಚೇಸ್ · ಎಲೆಕ್ಟ್ರಿಕ್ ಬ್ಯಾಟ್!',
+      6: '🦎 ಗೋಡೆ ಹಲ್ಲಿ ಸೊಳ್ಳೆ ತಿಂತಾಳೆ!',
+      7: '🦠 ಕಾಯಿನ್ ಸ್ಪ್ಲಿಟ್ಟರ್ & ಆರ್ಮರ್ಡ್ ಟ್ಯಾಂಕ್!',
+      8: '⏰ ಅಲಾರಾಂ ಹೊಡೆದು 2.4 ಸೆಕೆಂಡ್ ಫ್ರೀಜ್ ಮಾಡು!',
+      9: '🪩 ಡಿಸ್ಕೋ ಬೀಟ್ · ವೇಗದ ಸೊಳ್ಳೆಗಳ ದಾಳಿ!',
       10: '👑 3 ಹಂತದ ಮಹಾರಾಜ ಬಾಸ್ ಯುದ್ಧ!',
     },
   },

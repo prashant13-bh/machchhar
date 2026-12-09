@@ -1,3 +1,176 @@
+export type GameId = 'sleeper' | 'runner';
+
+export type RunnerCharacterId =
+  | 'grandpa'
+  | 'kid'
+  | 'young'
+  | 'lady'
+  | 'cyber'
+  | 'disco'
+  | 'ninja'
+  | 'hero';
+
+export interface RunnerCharacterDef {
+  id: RunnerCharacterId;
+  name: string;
+  knName: string;
+  hiName: string;
+  icon: string;
+  ageGroup: string;
+  cost: number;
+  tagline: string;
+  teaser: string;
+  outfitColor: number;
+  accentColor: number;
+  skinColor: number;
+  hairColor: number;
+  batColor: number;
+  style: RunnerCharacterId;
+}
+
+export const RUNNER_CHARACTERS: RunnerCharacterDef[] = [
+  {
+    id: 'grandpa',
+    name: 'Ajja / Grandpa',
+    knName: 'ಅಜ್ಜ · Grandpa',
+    hiName: 'दादा जी · Grandpa',
+    icon: '👴',
+    ageGroup: 'Senior Legend',
+    cost: 0,
+    tagline: 'Wise sleeping grandpa with turbo electric bat!',
+    teaser: 'Classic glasses & mustache hero',
+    outfitColor: 0x3b82f6,
+    accentColor: 0x1d4ed8,
+    skinColor: 0xf5c29b,
+    hairColor: 0xe2e8f0,
+    batColor: 0x38bdf8,
+    style: 'grandpa',
+  },
+  {
+    id: 'kid',
+    name: 'Chotu / Gamer Kid',
+    knName: 'ಚೋಟು · Kid',
+    hiName: 'छोटू · Kid',
+    icon: '🧒',
+    ageGroup: 'Kids & Fun',
+    cost: 0,
+    tagline: 'Backwards cap sprinter swinging a Lightning Bat!',
+    teaser: 'Fast hoodie kid with neon zap',
+    outfitColor: 0xf97316,
+    accentColor: 0x1e293b,
+    skinColor: 0xf3c196,
+    hairColor: 0x1f2937,
+    batColor: 0xfacc15,
+    style: 'kid',
+  },
+  {
+    id: 'young',
+    name: 'Raju / Young Hero',
+    knName: 'ರಾಜು · Young',
+    hiName: 'राजू · Young',
+    icon: '🧑',
+    ageGroup: 'Youth',
+    cost: 0,
+    tagline: 'Energetic college sprinter with emerald bat arcs!',
+    teaser: 'Street cap & emerald electric racket',
+    outfitColor: 0x10b981,
+    accentColor: 0x0f172a,
+    skinColor: 0xedb98a,
+    hairColor: 0x1e293b,
+    batColor: 0x34d399,
+    style: 'young',
+  },
+  {
+    id: 'lady',
+    name: 'Meena / Lady',
+    knName: 'ಮೀನಾ · Lady',
+    hiName: 'मीना · Lady',
+    icon: '👩',
+    ageGroup: 'Family Hero',
+    cost: 0,
+    tagline: 'Quick kurti runner with blazing pink zap waves!',
+    teaser: 'Festive kurti sash & pink shockwaves',
+    outfitColor: 0xe11d48,
+    accentColor: 0xfbbf24,
+    skinColor: 0xf2bf97,
+    hairColor: 0x18181b,
+    batColor: 0xf472b6,
+    style: 'lady',
+  },
+  {
+    id: 'cyber',
+    name: 'Cyber Bhai',
+    knName: 'ಸೈಬರ್ ಭಾಯ್',
+    hiName: 'साइबर भाई',
+    icon: '🤖',
+    ageGroup: 'Sci-Fi Mystery',
+    cost: 60,
+    tagline: 'Glowing neon visor & plasma arc electric bat!',
+    teaser: 'Locked Sci-Fi Striker · Neon Visor',
+    outfitColor: 0x0ea5e9,
+    accentColor: 0x0f172a,
+    skinColor: 0xd9e6f2,
+    hairColor: 0x0284c7,
+    batColor: 0x22d3ee,
+    style: 'cyber',
+  },
+  {
+    id: 'disco',
+    name: 'Disco Chacha',
+    knName: 'ಡಿಸ್ಕೋ ಬಾಸ್',
+    hiName: 'डिस्को चाचा',
+    icon: '🕺',
+    ageGroup: 'Retro Cool',
+    cost: 100,
+    tagline: 'Gold jacket & retro shades — party zap shockwaves!',
+    teaser: 'Locked Retro Icon · Gold Afro Vibes',
+    outfitColor: 0xf59e0b,
+    accentColor: 0x7c3aed,
+    skinColor: 0xe5ae83,
+    hairColor: 0x0f172a,
+    batColor: 0xfacc15,
+    style: 'disco',
+  },
+  {
+    id: 'ninja',
+    name: 'Shadow Ninja',
+    knName: 'ಶ್ಯಾಡೋ ನಿಂಜಾ',
+    hiName: 'शैडो निंजा',
+    icon: '🥷',
+    ageGroup: 'Action Master',
+    cost: 140,
+    tagline: 'Stealth shinobi headband & razor plasma racket!',
+    teaser: 'Locked Stealth Warrior · Emerald Sparks',
+    outfitColor: 0x1e293b,
+    accentColor: 0xdc2626,
+    skinColor: 0xedb98a,
+    hairColor: 0x090d16,
+    batColor: 0x4ade80,
+    style: 'ninja',
+  },
+  {
+    id: 'hero',
+    name: 'Super Rani',
+    knName: 'ಸೂಪರ್ ರಾಣಿ',
+    hiName: 'सुपर रानी',
+    icon: '🦸‍♀️',
+    ageGroup: 'Grand Champion',
+    cost: 180,
+    tagline: 'Flying cape & cyber tiara — royal lightning swings!',
+    teaser: 'Locked Mythic Champion · Flying Cape',
+    outfitColor: 0x8b5cf6,
+    accentColor: 0xef4444,
+    skinColor: 0xf5c29b,
+    hairColor: 0x1e1b4b,
+    batColor: 0xa78bfa,
+    style: 'hero',
+  },
+];
+
+export function getRunnerCharacter(id: string | undefined): RunnerCharacterDef {
+  return RUNNER_CHARACTERS.find((c) => c.id === id) ?? RUNNER_CHARACTERS[0];
+}
+
 export type BlasterSkinId = 'classic' | 'chappal' | 'racket' | 'diya';
 
 export interface BlasterSkinDef {
