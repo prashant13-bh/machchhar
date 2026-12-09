@@ -81,12 +81,18 @@ class AdManager {
     }
 
     const slot = document.getElementById('web-banner-slot');
-    if (slot && AD_CONFIG.web.enabled && AD_CONFIG.web.adsenseClientId) {
+    if (slot && AD_CONFIG.web.enabled && AD_CONFIG.web.adsenseClientId && AD_CONFIG.web.bannerSlotId) {
       slot.classList.remove('hidden');
       this.setBannerOffset(50);
       if (!slot.dataset.rendered) {
         slot.dataset.rendered = '1';
         slot.innerHTML = `<ins class="adsbygoogle" style="display:inline-block;width:320px;height:50px" data-ad-client="${AD_CONFIG.web.adsenseClientId}" data-ad-slot="${AD_CONFIG.web.bannerSlotId}"></ins>`;
+        const w = window as unknown as { adsbygoogle?: unknown[] };
+        try {
+          (w.adsbygoogle = w.adsbygoogle || []).push({});
+        } catch {
+          // Ignore AdSense initialization errors on offline/dev hosts
+        }
       }
     }
   }

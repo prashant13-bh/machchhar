@@ -24,7 +24,7 @@ export const AD_CONFIG = {
 
   /** Live AdMob Unit IDs from admob.google.com (App ID: ca-app-pub-4294909088049855~5765433077) */
   androidProdIds: {
-    banner: 'ca-app-pub-4294909088049855/7667641872', // Unit "1" (Banner - Main Menu)
+    banner: 'ca-app-pub-4294909088049855/8799827935', // Latest AdMob Banner Unit (also available: 7667641872)
     bannerSecondary: 'ca-app-pub-4294909088049855/1181284258', // Unit "Gulla" (Banner - Pause / Results)
     interstitial: 'ca-app-pub-4294909088049855/8868202580', // Unit "Gilli" (Interstitial)
     nativeAdvanced: 'ca-app-pub-4294909088049855/7962315022', // Unit "Billi" (Native advanced)
@@ -37,11 +37,11 @@ export const AD_CONFIG = {
   /** Show interstitial whenever user taps Next Night / Start Night button or loses */
   interstitialLevelInterval: 1,
 
-  /** Web AdSense / H5 Games Ads configuration (optional for web deployment) */
+  /** Web AdSense / H5 Games Ads configuration */
   web: {
     enabled: true,
-    adsenseClientId: '', // e.g. 'ca-pub-XXXXXXXXXXXXXXXX'
-    bannerSlotId: '', // e.g. '1234567890'
+    adsenseClientId: 'ca-pub-4294909088049855',
+    bannerSlotId: '', // Optional manual Web AdSense display slot ID; Auto Ads runs via index.html script
     simulateRewardedInDemo: true,
   },
 } as const;

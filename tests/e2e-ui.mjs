@@ -104,6 +104,16 @@ async function launchChrome(port = 9231) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function waitForEl(cdp, id, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await evalJs(cdp, `Boolean(document.getElementById(${JSON.stringify(id)}))`);
+    if (ok) return;
+    await sleep(80);
+  }
+  throw new Error(`Timed out waiting for #${id}`);
+}
+
 async function evalJs(cdp, expression) {
   const res = await cdp.send('Runtime.evaluate', {
     expression,
@@ -250,9 +260,9 @@ async function main() {
       })()`
     );
     await cdp.send('Page.reload', { ignoreCache: true });
-    await sleep(900);
+    await waitForEl(cdp, 'menu-profile-btn');
     await evalJs(cdp, `document.getElementById('menu-profile-btn').click()`);
-    await sleep(120);
+    await waitForEl(cdp, 'profile-nickname-input');
     await evalJs(
       cdp,
       `(() => {
@@ -261,17 +271,17 @@ async function main() {
         document.getElementById('profile-save-btn').click();
       })()`
     );
-    await sleep(100);
+    await waitForEl(cdp, 'profile-back-btn');
     await evalJs(cdp, `document.querySelector('.skin-tile[data-skin="chappal"]').click()`);
     await sleep(100);
     await evalJs(cdp, `document.getElementById('profile-back-btn').click()`);
-    await sleep(100);
+    await waitForEl(cdp, 'menu-profile-btn');
     assert.match(
       await evalJs(cdp, `document.getElementById('menu-profile-btn').textContent`),
       /ChappalBoss/
     );
     await cdp.send('Page.reload', { ignoreCache: true });
-    await sleep(900);
+    await waitForEl(cdp, 'menu-profile-btn');
     assert.match(
       await evalJs(cdp, `document.getElementById('menu-profile-btn').textContent`),
       /ChappalBoss/
@@ -306,7 +316,7 @@ async function main() {
     await sleep(100);
     assert.equal(await evalJs(cdp, `document.documentElement.dataset.theme`), 'light');
     await cdp.send('Page.reload', { ignoreCache: true });
-    await sleep(900);
+    await waitForEl(cdp, 'menu-theme-btn');
     assert.equal(await evalJs(cdp, `document.documentElement.dataset.theme`), 'light');
     await evalJs(cdp, `document.getElementById('menu-theme-btn').click()`);
     await sleep(100);
@@ -347,7 +357,7 @@ async function main() {
       mobile: false,
     });
     await cdp.send('Page.reload', { ignoreCache: true });
-    await sleep(950);
+    await waitForEl(cdp, 'play-btn');
     const desktopState = await evalJs(
       cdp,
       `(() => ({

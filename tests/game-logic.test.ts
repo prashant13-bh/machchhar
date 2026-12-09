@@ -30,7 +30,7 @@ function installBrowserGlobals() {
     configurable: true,
   });
 
-  const noop = () => {};
+  const noop = () => { };
   if (typeof globalThis.window === 'undefined') {
     Object.defineProperty(globalThis, 'window', {
       value: {
@@ -78,27 +78,27 @@ import { GameEngine } from '../src/engine/GameEngine';
 import { Runner3DEngine } from '../src/engine/Runner3DEngine';
 
 function createMockCanvas() {
-  const grad = { addColorStop: () => {} };
+  const grad = { addColorStop: () => { } };
   const ctx: Record<string, unknown> = {
-    save: () => {},
-    restore: () => {},
-    translate: () => {},
-    scale: () => {},
-    rotate: () => {},
-    fillRect: () => {},
-    strokeRect: () => {},
-    beginPath: () => {},
-    closePath: () => {},
-    moveTo: () => {},
-    lineTo: () => {},
-    quadraticCurveTo: () => {},
-    arc: () => {},
-    arcTo: () => {},
-    ellipse: () => {},
-    fill: () => {},
-    stroke: () => {},
-    fillText: () => {},
-    strokeText: () => {},
+    save: () => { },
+    restore: () => { },
+    translate: () => { },
+    scale: () => { },
+    rotate: () => { },
+    fillRect: () => { },
+    strokeRect: () => { },
+    beginPath: () => { },
+    closePath: () => { },
+    moveTo: () => { },
+    lineTo: () => { },
+    quadraticCurveTo: () => { },
+    arc: () => { },
+    arcTo: () => { },
+    ellipse: () => { },
+    fill: () => { },
+    stroke: () => { },
+    fillText: () => { },
+    strokeText: () => { },
     createLinearGradient: () => grad,
     createRadialGradient: () => grad,
     globalAlpha: 1,
@@ -118,7 +118,7 @@ function createMockCanvas() {
     clientHeight: 800,
     parentElement: { clientWidth: 480, clientHeight: 800 },
     getContext: () => ctx,
-    addEventListener: () => {},
+    addEventListener: () => { },
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 800 }),
   } as unknown as HTMLCanvasElement;
 }
@@ -418,8 +418,8 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   memStorage.clear();
   const canvas = createMockCanvas();
   const engine = new GameEngine(canvas, {
-    onPhaseChange: () => {},
-    onHudUpdate: () => {},
+    onPhaseChange: () => { },
+    onHudUpdate: () => { },
   });
   const internal = engine as unknown as {
     mosquitoes: Array<Record<string, unknown>>;
@@ -656,7 +656,7 @@ test('Levels & Runner3DEngine: 3D Electric Bat Chase assigned to Nights 2, 4, 6,
   let lastHud: { playStyle?: string; levelId: number } | undefined;
   const canvas = createMockCanvas();
   const runner = new Runner3DEngine(canvas, {
-    onPhaseChange: () => {},
+    onPhaseChange: () => { },
     onHudUpdate: (hud) => {
       lastHud = { playStyle: hud.playStyle, levelId: hud.levelId };
     },
@@ -691,11 +691,12 @@ test('i18n & StorageService: defaults to Kannada, toggles Hindi cleanly, and exp
   assert.equal(reloaded.toggleLang(), 'kn');
 });
 
-test('AD_CONFIG: active Android production AdMob IDs are wired correctly', () => {
+test('AD_CONFIG: active Android production AdMob IDs and Web AdSense client are wired correctly', () => {
   assert.equal(AD_CONFIG.useTestAds, false);
   const ids = getActiveAndroidAdIds();
-  assert.equal(ids.banner, 'ca-app-pub-4294909088049855/7667641872');
+  assert.equal(ids.banner, 'ca-app-pub-4294909088049855/8799827935');
   assert.equal(ids.bannerSecondary, 'ca-app-pub-4294909088049855/1181284258');
   assert.equal(ids.interstitial, 'ca-app-pub-4294909088049855/8868202580');
   assert.equal(ids.nativeAdvanced, 'ca-app-pub-4294909088049855/7962315022');
+  assert.equal(AD_CONFIG.web.adsenseClientId, 'ca-pub-4294909088049855');
 });
