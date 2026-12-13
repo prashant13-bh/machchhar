@@ -251,11 +251,16 @@ export class RunnerHeroRig {
 
     // --- 360° Electric Bat Slash Arc & Mega Shockwave Ground Ring ---
     this.slashArcMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(1.75, 0.085, 8, 28, Math.PI * 1.45),
-      new THREE.MeshBasicMaterial({ color: char.batColor, transparent: true, opacity: 0 })
+      new THREE.TorusGeometry(2.15, 0.11, 8, 28, Math.PI * 1.55),
+      new THREE.MeshBasicMaterial({
+        color: char.batColor,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      })
     );
     this.slashArcMesh.rotation.x = Math.PI / 2;
-    this.slashArcMesh.position.y = 1.2;
+    this.slashArcMesh.position.y = 1.25;
     this.group.add(this.slashArcMesh);
 
     this.targetRingMesh = new THREE.Mesh(
@@ -392,12 +397,14 @@ export class RunnerHeroRig {
     this.curAimYaw += (state.aimYaw - this.curAimYaw) * Math.min(1, dt * 18);
     this.curAimPitch += (state.aimPitch - this.curAimPitch) * Math.min(1, dt * 18);
 
+    const stride = state.elapsedSec * 13.5;
+
     if (state.mode === 'idle') {
       const breath = Math.sin(state.elapsedSec * 2.4);
       this.hips.position.y = 0.92 + breath * 0.015;
-      this.hips.rotation.y = Math.sin(state.elapsedSec * 0.9) * 0.12;
-      this.chest.rotation.set(0.04, Math.sin(state.elapsedSec * 0.7) * 0.08, 0);
-      this.headGroup.rotation.set(breath * 0.04, Math.sin(state.elapsedSec * 1.1) * 0.14, 0);
+      this.hips.rotation.y = Math.sin(state.elapsedSec * 0.9) * 0.08;
+      this.chest.rotation.set(0.04, Math.sin(state.elapsedSec * 0.7) * 0.06, 0);
+      this.headGroup.rotation.set(breath * 0.04, Math.sin(state.elapsedSec * 1.1) * 0.1, 0);
 
       // Stand ready athletic stance
       this.hipL.rotation.x = 0.08;
@@ -406,24 +413,8 @@ export class RunnerHeroRig {
       this.hipR.rotation.x = -0.08;
       this.kneeR.rotation.x = 0.16;
       this.ankleR.rotation.x = -0.06;
-
-      // Blaster held forward ready
-      this.shoulderL.rotation.set(Math.PI * 0.36, 0.08, 0.12);
-      this.elbowL.rotation.set(0.35, 0, 0);
-      // Electric bat held cleanly at side
-      this.shoulderR.rotation.set(0.22, -0.15, -0.14);
-      this.elbowR.rotation.set(0.65, 0, 0);
-
-      this.batGlowLight.intensity = 1.6 + breath * 0.4;
-      this.muzzleLight.intensity = 0;
-      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
       if (this.capeMesh) this.capeMesh.rotation.x = 0.18 + breath * 0.05;
-      return;
-    }
-
-    const stride = state.elapsedSec * 13.5;
-
-    if (state.mode === 'jump') {
+    } else if (state.mode === 'jump') {
       // Mid-air athletic tuck
       const tuck = THREE.MathUtils.clamp(0.85 - Math.abs(state.jumpVelY) * 0.04, 0.35, 1.05);
       this.hips.position.y = 0.92 + state.jumpY;
@@ -464,22 +455,28 @@ export class RunnerHeroRig {
       }
     }
 
-    // Left Arm: Aimed Cyber Plasma Blaster + crisp firing recoil!
+    // Left Arm: Aimed Cyber Plasma Blaster + crisp firing recoil! (Works in idle, sprint, and jump!)
     const recoilLift = state.shootRecoil * 0.38;
     const recoilBack = state.shootRecoil * 0.22;
-    this.shoulderL.rotation.set(Math.PI * 0.48 + this.curAimPitch + recoilLift, this.curAimYaw, 0.08);
-    this.elbowL.rotation.set(0.28 + recoilBack, 0, 0);
+    this.shoulderL.rotation.set(Math.PI * 0.44 + this.curAimPitch + recoilLift, this.curAimYaw, 0.1);
+    this.elbowL.rotation.set(0.32 + recoilBack, 0, 0);
     this.muzzleLight.intensity = state.shootRecoil > 0.45 ? 5.5 * state.shootRecoil : 0;
 
-    // Right Arm: Electric Bat Slash Twist OR Sprint Arm Pump
+    // Right Arm: Electric Bat Slash Twist OR Idle/Sprint Pose (Never skipped while standing!)
     if (state.swingProgress > 0) {
       const p = state.swingProgress;
-      this.chest.rotation.y += Math.sin(p * Math.PI) * 0.72;
-      this.shoulderR.rotation.set(1.25, -Math.PI * 0.65 + p * Math.PI * 1.65, -0.35);
-      this.elbowR.rotation.set(0.45 + Math.sin(p * Math.PI) * 0.4, 0, 0);
-      this.batGlowLight.intensity = 6;
-      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(p * Math.PI) * 0.92;
-      this.slashArcMesh.rotation.z = p * Math.PI * 2;
+      this.chest.rotation.y += Math.sin(p * Math.PI) * 0.88;
+      this.shoulderR.rotation.set(1.45, -Math.PI * 0.78 + p * Math.PI * 1.95, -0.45);
+      this.elbowR.rotation.set(0.35 + Math.sin(p * Math.PI) * 0.45, 0, 0);
+      this.batGlowLight.intensity = 7.5;
+      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(p * Math.PI) * 0.96;
+      this.slashArcMesh.rotation.z = p * Math.PI * 2.2;
+    } else if (state.mode === 'idle') {
+      const breath = Math.sin(state.elapsedSec * 2.4);
+      this.shoulderR.rotation.set(0.24, -0.15, -0.14);
+      this.elbowR.rotation.set(0.65, 0, 0);
+      this.batGlowLight.intensity = (state.shockwaveReady ? 3.5 : 1.6) + breath * 0.35;
+      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
     } else {
       const pump = state.mode === 'jump' ? 0.55 : Math.sin(stride);
       this.shoulderR.rotation.set(0.18 + pump * 0.52, -0.1, -0.18);

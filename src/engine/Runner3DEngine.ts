@@ -980,9 +980,10 @@ export class Runner3DEngine {
   swingElectricBat(): void {
     if (this.phase !== 'playing' || this.swingCooldown > 0) return;
     this.swingCooldown = 0.25;
-    this.swingTimer = 0.26;
+    this.swingTimer = 0.36;
     this.totalAttacks += 1;
     nativeBridge.haptic('shot');
+    this.spawnSparks(this.playerX, 1.3 + this.jumpY, -1.0, 0x38bdf8, 7);
 
     const isMega = this.shockwaveCharge >= 100;
     if (isMega) {
@@ -1535,7 +1536,7 @@ export class Runner3DEngine {
     let swingProgress = 0;
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
-      swingProgress = 1 - this.swingTimer / 0.26;
+      swingProgress = 1 - this.swingTimer / 0.36;
     }
 
     if (this.shockwaveExpand > 0) {

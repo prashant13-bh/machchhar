@@ -2036,29 +2036,43 @@ export class UIController {
       }
     });
 
-    this.root.querySelector('#hud-aim-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      audioEngine.unlock();
+    const bindCombatBtn = (id: string, action: () => void): void => {
+      const btn = this.root.querySelector(id);
+      if (!btn) return;
+      let usedPointer = false;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        usedPointer = true;
+        audioEngine.unlock();
+        action();
+      });
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (usedPointer) {
+          usedPointer = false;
+          return;
+        }
+        audioEngine.unlock();
+        action();
+      });
+    };
+
+    bindCombatBtn('#hud-aim-btn', () => {
       if (this.activeMode === 'hunt3d') this.hunt3dEngine?.toggleScopeZoom();
     });
 
-    this.root.querySelector('#hud-shoot-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      audioEngine.unlock();
+    bindCombatBtn('#hud-shoot-btn', () => {
       if (this.activeMode === 'hunt3d') this.hunt3dEngine?.shootBlasterAt();
       else this.runner3dEngine?.shootBlasterAt();
     });
 
-    this.root.querySelector('#hud-jump-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      audioEngine.unlock();
+    bindCombatBtn('#hud-jump-btn', () => {
       if (this.activeMode === 'hunt3d') this.hunt3dEngine?.jump();
       else this.runner3dEngine?.jump();
     });
 
-    this.root.querySelector('#hud-bat-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      audioEngine.unlock();
+    bindCombatBtn('#hud-bat-btn', () => {
       if (this.activeMode === 'hunt3d') this.hunt3dEngine?.swingElectricBat();
       else this.runner3dEngine?.swingElectricBat();
     });

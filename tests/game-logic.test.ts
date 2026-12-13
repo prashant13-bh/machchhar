@@ -87,6 +87,7 @@ import * as THREE from 'three';
 import { GameEngine } from '../src/engine/GameEngine';
 import { Hunt3DEngine } from '../src/engine/Hunt3DEngine';
 import { Runner3DEngine } from '../src/engine/Runner3DEngine';
+import { RunnerHeroRig } from '../src/engine/RunnerHeroRig';
 import { buildRealCityWorld, buildRealHomeWorld, resolveFloorElevation } from '../src/engine/World3DBuilder';
 import { realCityMapService } from '../src/services/RealCityMapService';
 import { buildChallengeUrl, parseIncomingChallenge } from '../src/services/ShareCard';
@@ -989,4 +990,25 @@ test('3D Home & Real City Hunt: World3DBuilder, CityBlueprint, Bite Limit (3/5),
   assert.equal(lastLoseReason, 'time');
 
   hunt.setSuspended(true);
+
+  // RunnerHeroRig must visibly swing Electric Bat & slash arc even when standing still ('idle')
+  const rig = new RunnerHeroRig('grandpa');
+  rig.updatePose(0.016, {
+    mode: 'idle',
+    elapsedSec: 1.0,
+    jumpY: 0,
+    jumpVelY: 0,
+    lateralLean: 0,
+    swingProgress: 0.5,
+    shootRecoil: 0,
+    aimYaw: 0,
+    aimPitch: 0,
+    shockwaveReady: false,
+  });
+  const rigInt = rig as unknown as { shoulderR: THREE.Group };
+  assert.ok(rigInt.shoulderR.rotation.x > 1.0, 'Idle bat swing must animate right arm shoulderR forward');
+  assert.ok(
+    (rig.slashArcMesh.material as THREE.MeshBasicMaterial).opacity > 0.5,
+    'Idle bat swing must make electric slashArcMesh visible'
+  );
 });
