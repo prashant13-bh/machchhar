@@ -18,9 +18,11 @@ class NativeSettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_native_settings)
 
         WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = 0xFF090E1E.toInt()
+        window.navigationBarColor = 0xFF090E1E.toInt()
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
         val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)

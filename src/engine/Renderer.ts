@@ -586,7 +586,12 @@ export class CartoonRenderer {
     ctx.lineTo(28, -11);
     ctx.stroke();
 
-    // Round retro glasses sitting slightly down on nose
+    // Round retro glasses sitting slightly down on nose (crooked during comedic wake-up!)
+    ctx.save();
+    if (sleeper.mood === 'awake') {
+      ctx.rotate(-0.18);
+      ctx.translate(-2, 4);
+    }
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -599,6 +604,7 @@ export class CartoonRenderer {
     ctx.moveTo(-4, 4);
     ctx.lineTo(4, 4);
     ctx.stroke();
+    ctx.restore();
 
     // Expressions by mood
     if (sleeper.mood === 'sleeping') {
@@ -650,7 +656,7 @@ export class CartoonRenderer {
       ctx.ellipse(0, 27, 10, 6, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Awake grumpy eyes
+      // Awake grumpy eyes + comedic red swollen bump + selfie-snapping mosquito gag!
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(-16, 4, 8, 0, Math.PI * 2);
@@ -661,11 +667,37 @@ export class CartoonRenderer {
       ctx.arc(-15, 4, 4, 0, Math.PI * 2);
       ctx.arc(15, 4, 4, 0, Math.PI * 2);
       ctx.fill();
+      // Cartoon swollen red bump on nose/cheek
+      ctx.fillStyle = '#fb7185';
+      ctx.strokeStyle = '#9f1239';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(4, 11, 7 + Math.sin(timeSec * 16) * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.strokeStyle = '#7f2f2f';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.arc(0, 32, 11, Math.PI + 0.3, -0.3);
       ctx.stroke();
+
+      // Victory mosquito flashing a tiny selfie camera beside startled Uncle
+      ctx.save();
+      ctx.translate(64, -26 + Math.sin(timeSec * 6) * 4);
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.globalAlpha = 0.45 + 0.45 * Math.sin(timeSec * 22);
+      ctx.beginPath();
+      ctx.arc(-10, -2, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('📸 CLICK!', -14, -14);
+      ctx.restore();
     }
 
     // Thick snowy mustache
@@ -1028,6 +1060,25 @@ export class CartoonRenderer {
       ctx.fillRect(11, -6, 9, 4.5);
     }
 
+    if (m.comedyRole === 'neta') {
+      // VIP Neta Mosquito: sunglasses + shiny gold necklace!
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(10, -6, 10, 4.5);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(4, 6, 6, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+    } else if (m.comedyRole === 'chor') {
+      // Chor Thief: classic domino bandit mask
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(9, -6, 10, 5.5);
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(14, -3.5, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
 
     if (m.state === 'diving') {
@@ -1143,6 +1194,18 @@ export class CartoonRenderer {
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 2;
         this.roundRect(ctx, -7, -12, 14, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+      } else if (tr.skinId === 'belan' && !tr.isZap) {
+        const p = 1 - alpha;
+        const cx = tr.x1 + (tr.x2 - tr.x1) * Math.min(1, p * 1.35);
+        const cy = tr.y1 + (tr.y2 - tr.y1) * Math.min(1, p * 1.35);
+        ctx.translate(cx, cy);
+        ctx.rotate(p * 16);
+        ctx.fillStyle = '#d97706';
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 2;
+        this.roundRect(ctx, -15, -5, 30, 10, 4);
         ctx.fill();
         ctx.stroke();
       }

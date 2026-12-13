@@ -8,6 +8,7 @@ import {
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
 import { AD_CONFIG, getActiveAndroidAdIds } from '../config/ads';
+import { audioEngine } from './AudioEngine';
 
 /**
  * Unified AdManager supporting Native Android (AdMob) & Web.
@@ -18,6 +19,8 @@ class AdManager {
   private bannerVisible = false;
   private activeBannerSlot: 'primary' | 'secondary' | null = null;
   private lastInterstitialAt = 0;
+  private interstitialPrepared = false;
+  private preloadPromise: Promise<void> | null = null;
   private readonly isNative = Capacitor.isNativePlatform();
 
   async init(): Promise<void> {
@@ -34,12 +37,39 @@ class AdManager {
           this.setBannerOffset(this.bannerVisible ? h : 0);
         });
         void AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
+          this.bannerVisible = false;
+          this.activeBannerSlot = null;
           this.setBannerOffset(0);
         });
+        void this.preloadInterstitial();
       } catch (err) {
         console.warn('[AdManager] Native AdMob init skipped:', err);
       }
     }
+  }
+
+  async preloadInterstitial(): Promise<void> {
+    if (!this.isNative || this.interstitialPrepared) return;
+    if (this.preloadPromise) return this.preloadPromise;
+
+    const ids = getActiveAndroidAdIds();
+    if (!ids.interstitial) return;
+
+    this.preloadPromise = (async () => {
+      try {
+        await AdMob.prepareInterstitial({
+          adId: ids.interstitial,
+          isTesting: AD_CONFIG.useTestAds,
+        });
+        this.interstitialPrepared = true;
+      } catch {
+        this.interstitialPrepared = false;
+      } finally {
+        this.preloadPromise = null;
+      }
+    })();
+
+    return this.preloadPromise;
   }
 
   private setBannerOffset(heightPx: number): void {
@@ -74,6 +104,8 @@ class AdManager {
           isTesting: AD_CONFIG.useTestAds,
         });
       } catch (err) {
+        this.bannerVisible = false;
+        this.activeBannerSlot = null;
         this.setBannerOffset(0);
         console.warn('[AdManager] Native showBanner failed:', err);
       }
@@ -129,48 +161,83 @@ class AdManager {
       return;
     }
 
-    this.lastInterstitialAt = now;
-
     if (this.isNative) {
       const ids = getActiveAndroidAdIds();
       if (!ids.interstitial) return;
       const handles: Array<{ remove: () => Promise<void> }> = [];
+      let shown = false;
       try {
-        await AdMob.prepareInterstitial({
-          adId: ids.interstitial,
-          isTesting: AD_CONFIG.useTestAds,
-        });
+        if (!this.interstitialPrepared) {
+          // Bound on-demand prepare wait so offline/no-fill players never freeze for 8s
+          await Promise.race([
+            this.preloadInterstitial(),
+            new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+          ]);
+        }
+        if (!this.interstitialPrepared) {
+          return;
+        }
+        audioEngine.handleVisibility(true);
         await new Promise<void>(async (resolve) => {
           let settled = false;
+          let timerId: ReturnType<typeof setTimeout> | null = null;
           const finish = () => {
             if (!settled) {
               settled = true;
+              if (timerId !== null) clearTimeout(timerId);
               resolve();
             }
           };
-          handles.push(await AdMob.addListener(InterstitialAdPluginEvents.Dismissed, finish));
+          handles.push(
+            await AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
+              shown = true;
+              finish();
+            })
+          );
           handles.push(await AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, finish));
+          handles.push(await AdMob.addListener(InterstitialAdPluginEvents.FailedToLoad, finish));
+          timerId = setTimeout(finish, 8000);
           void AdMob.showInterstitial().catch(finish);
-          setTimeout(finish, 8000);
         });
+        if (shown) {
+          this.lastInterstitialAt = Date.now();
+        }
       } catch (err) {
         console.warn('[AdManager] Interstitial skipped:', err);
       } finally {
+        this.interstitialPrepared = false;
+        audioEngine.handleVisibility(false);
         await Promise.all(handles.map((h) => h.remove().catch(() => {})));
+        void this.preloadInterstitial();
       }
       return;
     }
 
     const w = window as unknown as { adBreak?: (opts: Record<string, unknown>) => void };
     if (typeof w.adBreak === 'function') {
-      await new Promise<void>((resolve) => {
-        w.adBreak?.({
-          type: 'next',
-          name: trigger,
-          adBreakDone: () => resolve(),
+      this.lastInterstitialAt = now;
+      audioEngine.handleVisibility(true);
+      try {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          let timerId: ReturnType<typeof setTimeout> | null = null;
+          const finish = () => {
+            if (!settled) {
+              settled = true;
+              if (timerId !== null) clearTimeout(timerId);
+              resolve();
+            }
+          };
+          timerId = setTimeout(finish, 4000);
+          w.adBreak?.({
+            type: 'next',
+            name: trigger,
+            adBreakDone: finish,
+          });
         });
-        setTimeout(resolve, 4000);
-      });
+      } finally {
+        audioEngine.handleVisibility(false);
+      }
     }
   }
 
@@ -193,12 +260,15 @@ class AdManager {
           isTesting: AD_CONFIG.useTestAds,
         });
 
+        audioEngine.handleVisibility(true);
         return await new Promise<boolean>(async (resolve) => {
           let earned = false;
           let settled = false;
+          let timerId: ReturnType<typeof setTimeout> | null = null;
           const finish = (ok: boolean) => {
             if (!settled) {
               settled = true;
+              if (timerId !== null) clearTimeout(timerId);
               resolve(ok);
             }
           };
@@ -210,12 +280,15 @@ class AdManager {
           );
           handles.push(await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => finish(earned)));
           handles.push(await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => finish(false)));
+          handles.push(await AdMob.addListener(RewardAdPluginEvents.FailedToLoad, () => finish(false)));
+          timerId = setTimeout(() => finish(earned), 45_000);
           void AdMob.showRewardVideoAd().catch(() => finish(false));
         });
       } catch (err) {
         console.warn('[AdManager] Rewarded ad failed:', err);
         return false;
       } finally {
+        audioEngine.handleVisibility(false);
         await Promise.all(handles.map((h) => h.remove().catch(() => {})));
       }
     }

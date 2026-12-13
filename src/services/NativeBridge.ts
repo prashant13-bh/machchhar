@@ -65,21 +65,47 @@ class NativeBridgeService {
     return false;
   }
 
-  shareScore(score: number, kills: number): boolean {
+  shareScore(score: number, kills: number, challengeUrl?: string): boolean {
+    const shareTarget = challengeUrl || window.location.origin;
     const bridge = window.MachchharAndroid;
-    if (bridge?.shareScore) {
+    if (bridge?.shareScore && !challengeUrl) {
       bridge.shareScore(score, kills);
       return true;
     }
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       void navigator.share({
         title: 'Machchhar: Raat ka Daaku',
-        text: `I blasted ${kills} mosquitoes and scored ${score.toLocaleString()} in Machchhar: Raat ka Daaku! Can you beat my night streak?`,
-        url: window.location.origin,
+        text: `I blasted ${kills} mosquitoes and scored ${score.toLocaleString()} in Machchhar: Raat ka Daaku! Can you beat my score for +100 Coins?`,
+        url: shareTarget,
       });
       return true;
     }
     return false;
+  }
+
+  async shareStatusCard(blob: Blob | null, text: string, url: string): Promise<'shared' | 'downloaded' | 'fallback'> {
+    if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([blob], 'machchhar-rank-card.png', { type: 'image/png' });
+        const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+        if (!nav.canShare || nav.canShare({ files: [file] })) {
+          await navigator.share({ title: 'Machchhar: Raat ka Daaku', text, url, files: [file] });
+          return 'shared';
+        }
+      } catch {
+        // Fall through to link share or download
+      }
+    }
+    if (blob && typeof document !== 'undefined') {
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = 'machchhar-9x16-status-card.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      return 'downloaded';
+    }
+    return 'fallback';
   }
 
   exitApp(): void {

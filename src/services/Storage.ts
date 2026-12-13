@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import type { GameLang } from '../config/i18n';
 import {
   BLASTER_SKINS,
+  MOHALLA_CITIES,
   PLAYER_TITLES,
   RUNNER_CHARACTERS,
   getBlasterSkin,
@@ -83,6 +84,16 @@ export interface SaveData {
   runnerRanksByLevel: Record<number, RankGrade>;
   runnerBestScore: number;
   runnerTotalKills: number;
+  huntUnlockedLevel: number;
+  huntStarsByLevel: Record<number, number>;
+  huntRanksByLevel: Record<number, RankGrade>;
+  huntBestScore: number;
+  huntTotalKills: number;
+  huntBiteLimit: 3 | 5;
+  city: string;
+  cityPoints: number;
+  dailyRaidDate: string;
+  challengesWon: number;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
@@ -120,7 +131,7 @@ const DEFAULT_SAVE: SaveData = {
   unlockedSkins: ['classic'],
   equippedSkin: 'classic',
   clutchSaves: 0,
-  lang: 'kn',
+  lang: 'hi',
   activeGame: 'sleeper',
   selectedCharacter: 'grandpa',
   unlockedCharacters: [...FREE_CHARACTERS],
@@ -129,6 +140,16 @@ const DEFAULT_SAVE: SaveData = {
   runnerRanksByLevel: {},
   runnerBestScore: 0,
   runnerTotalKills: 0,
+  huntUnlockedLevel: 2,
+  huntStarsByLevel: {},
+  huntRanksByLevel: {},
+  huntBestScore: 0,
+  huntTotalKills: 0,
+  huntBiteLimit: 3,
+  city: 'Bengaluru',
+  cityPoints: 0,
+  dailyRaidDate: '',
+  challengesWon: 0,
 };
 
 export class StorageService {
@@ -216,8 +237,8 @@ export class StorageService {
             ? parsed.nickname.trim().slice(0, 16)
             : DEFAULT_SAVE.nickname,
         theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : fallbackTheme,
-        lang: parsed.lang === 'hi' || parsed.lang === 'kn' ? parsed.lang : 'kn',
-        activeGame: parsed.activeGame === 'runner' ? 'runner' : 'sleeper',
+        lang: parsed.lang === 'hi' || parsed.lang === 'kn' ? parsed.lang : 'hi',
+        activeGame: parsed.activeGame === 'runner' ? 'runner' : parsed.activeGame === 'hunt' ? 'hunt' : 'sleeper',
         selectedCharacter: selectedChar,
         unlockedCharacters: unlockedChars,
         runnerUnlockedLevel: safeInt(parsed.runnerUnlockedLevel, 1, 1, 999),
@@ -225,6 +246,12 @@ export class StorageService {
         runnerRanksByLevel: { ...(parsed.runnerRanksByLevel ?? {}) },
         runnerBestScore: safeInt(parsed.runnerBestScore, 0),
         runnerTotalKills: safeInt(parsed.runnerTotalKills, 0),
+        huntUnlockedLevel: Math.max(2, safeInt(parsed.huntUnlockedLevel, 2, 1, 999)),
+        huntStarsByLevel: { ...(parsed.huntStarsByLevel ?? {}) },
+        huntRanksByLevel: { ...(parsed.huntRanksByLevel ?? {}) },
+        huntBestScore: safeInt(parsed.huntBestScore, 0),
+        huntTotalKills: safeInt(parsed.huntTotalKills, 0),
+        huntBiteLimit: parsed.huntBiteLimit === 5 ? 5 : 3,
         starsByLevel: { ...(parsed.starsByLevel ?? {}) },
         ranksByLevel: { ...(parsed.ranksByLevel ?? {}) },
         failsByLevel: { ...(parsed.failsByLevel ?? {}) },
@@ -233,6 +260,13 @@ export class StorageService {
           : [],
         unlockedSkins,
         equippedSkin,
+        city:
+          typeof parsed.city === 'string' && MOHALLA_CITIES.some((c) => c.name === parsed.city)
+            ? parsed.city
+            : DEFAULT_SAVE.city,
+        cityPoints: safeInt(parsed.cityPoints, 0),
+        dailyRaidDate: typeof parsed.dailyRaidDate === 'string' ? parsed.dailyRaidDate : '',
+        challengesWon: safeInt(parsed.challengesWon, 0),
       };
     } catch {
       return {
@@ -322,7 +356,18 @@ export class StorageService {
   }
 
   getActiveGame(): GameId {
-    return this.data.activeGame === 'runner' ? 'runner' : 'sleeper';
+    if (this.data.activeGame === 'runner') return 'runner';
+    if (this.data.activeGame === 'hunt') return 'hunt';
+    return 'sleeper';
+  }
+
+  getHuntBiteLimit(): 3 | 5 {
+    return this.data.huntBiteLimit === 5 ? 5 : 3;
+  }
+
+  setHuntBiteLimit(limit: 3 | 5): void {
+    this.data.huntBiteLimit = limit === 5 ? 5 : 3;
+    this.save();
   }
 
   setActiveGame(game: GameId): void {
@@ -372,6 +417,7 @@ export class StorageService {
     this.data.runnerTotalKills += kills;
     this.data.totalSwatted += kills;
     this.data.coins += computeCampaignCoins(kills, stars, RANK_META[rank].bonusCoins);
+    this.data.cityPoints += Math.max(15, Math.round(score / 60));
     this.data.winStreak += 1;
     this.data.lastAccuracy = accuracy;
     this.save();
@@ -383,6 +429,7 @@ export class StorageService {
     this.data.runnerTotalKills += kills;
     this.data.totalSwatted += kills;
     this.data.coins += Math.max(4, Math.round(kills * 1.2));
+    this.data.cityPoints += Math.max(10, Math.round(score / 80));
     this.data.lastAccuracy = accuracy;
     this.save();
   }
@@ -413,6 +460,7 @@ export class StorageService {
     this.data.highScore = Math.max(this.data.highScore, score);
     this.data.totalSwatted += kills;
     this.data.coins += computeCampaignCoins(kills, stars, RANK_META[rank].bonusCoins);
+    this.data.cityPoints += Math.max(15, Math.round(score / 60));
     this.data.winStreak += 1;
     this.data.lastAccuracy = accuracy;
     this.data.failsByLevel[levelId] = 0;
@@ -424,6 +472,42 @@ export class StorageService {
     this.data.highScore = Math.max(this.data.highScore, score);
     this.data.totalSwatted += kills;
     this.data.coins += Math.max(4, Math.round(kills * 1.2));
+    this.data.lastAccuracy = accuracy;
+    this.save();
+  }
+
+  recordHuntWin(
+    stageId: number,
+    score: number,
+    stars: number,
+    kills: number,
+    accuracy: number,
+    rank: RankGrade = 'B'
+  ): void {
+    const prevStars = this.data.huntStarsByLevel[stageId] ?? 0;
+    this.data.huntStarsByLevel[stageId] = Math.max(prevStars, stars);
+    this.data.huntRanksByLevel[stageId] = pickBetterRank(this.data.huntRanksByLevel[stageId], rank);
+    if (stageId >= this.data.huntUnlockedLevel) {
+      this.data.huntUnlockedLevel = stageId + 1;
+    }
+    this.data.huntBestScore = Math.max(this.data.huntBestScore, score);
+    this.data.highScore = Math.max(this.data.highScore, score);
+    this.data.huntTotalKills += kills;
+    this.data.totalSwatted += kills;
+    this.data.coins += computeCampaignCoins(kills, stars, RANK_META[rank].bonusCoins);
+    this.data.cityPoints += Math.max(25, Math.round(score / 45));
+    this.data.winStreak += 1;
+    this.data.lastAccuracy = accuracy;
+    this.save();
+  }
+
+  recordHuntEndless(score: number, kills: number, accuracy: number): void {
+    this.data.huntBestScore = Math.max(this.data.huntBestScore, score);
+    this.data.highScore = Math.max(this.data.highScore, score);
+    this.data.huntTotalKills += kills;
+    this.data.totalSwatted += kills;
+    this.data.coins += Math.max(5, Math.round(kills * 1.4));
+    this.data.cityPoints += Math.max(15, Math.round(score / 60));
     this.data.lastAccuracy = accuracy;
     this.save();
   }
@@ -524,7 +608,7 @@ export class StorageService {
   }
 
   getLang(): GameLang {
-    return this.data.lang === 'hi' ? 'hi' : 'kn';
+    return this.data.lang === 'kn' ? 'kn' : 'hi';
   }
 
   setLang(lang: GameLang): void {
@@ -536,6 +620,51 @@ export class StorageService {
     this.data.lang = this.getLang() === 'kn' ? 'hi' : 'kn';
     this.save();
     return this.data.lang;
+  }
+
+  getCity(): string {
+    return this.data.city || 'Bengaluru';
+  }
+
+  setCity(cityName: string): void {
+    if (!MOHALLA_CITIES.some((c) => c.name === cityName)) return;
+    this.data.city = cityName;
+    this.save();
+  }
+
+  getMohallaLeaderboard(): Array<{ name: string; totalPoints: number; isUserCity: boolean; rank: number }> {
+    const userCity = this.getCity();
+    const sorted = MOHALLA_CITIES.map((c) => ({
+      name: c.name,
+      totalPoints: c.basePoints + (c.name === userCity ? this.data.cityPoints : 0),
+      isUserCity: c.name === userCity,
+    }))
+      .sort((a, b) => b.totalPoints - a.totalPoints)
+      .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+    return sorted;
+  }
+
+  isDailyRaidAvailable(now: Date = new Date()): boolean {
+    return this.data.dailyRaidDate !== getDateKey(now);
+  }
+
+  claimDailyRaidReward(now: Date = new Date()): { claimed: boolean; coins: number } {
+    if (!this.isDailyRaidAvailable(now)) return { claimed: false, coins: 0 };
+    const reward = 80;
+    this.data.dailyRaidDate = getDateKey(now);
+    this.data.coins += reward;
+    this.data.cityPoints += 250;
+    this.save();
+    return { claimed: true, coins: reward };
+  }
+
+  recordChallengeWin(): number {
+    const reward = 100;
+    this.data.challengesWon += 1;
+    this.data.coins += reward;
+    this.data.cityPoints += 300;
+    this.save();
+    return reward;
   }
 
   /** Evaluates whether today's Daily Night Bonus is available and how many coins it pays. */

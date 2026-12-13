@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { POWER_UP_META, getRunnerLevelConfig, type LevelConfig } from '../config/levels';
 import { getStrings } from '../config/i18n';
-import { getRunnerCharacter, type RunnerCharacterId } from '../config/profile';
+import type { RunnerCharacterId } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
 import { storage } from '../services/Storage';
+import { telemetry } from '../services/Telemetry';
 import type { EngineCallbacks, GamePhase, StartRunOptions } from './GameEngine';
 import {
   RANK_META,
@@ -12,24 +13,45 @@ import {
   computeComboMultiplier,
   computeWinningRank,
 } from './GameRules';
+import { RunnerHeroRig } from './RunnerHeroRig';
+import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 
 interface RunnerBug {
   mesh: THREE.Group;
   wingL: THREE.Mesh;
   wingR: THREE.Mesh;
-  kind: 'normal' | 'tank' | 'singer';
+  shieldRing?: THREE.Mesh;
+  kind: 'normal' | 'tank' | 'singer' | 'boss';
   isChaser: boolean;
   hp: number;
+  maxHp: number;
+  hitRadius: number;
   x: number;
   y: number;
   z: number;
   vx: number;
   vz: number;
   bobPhase: number;
+  attackTimer: number;
   knockedOut: boolean;
   koVelY: number;
   koVelZ: number;
   koLife: number;
+}
+
+interface PlasmaBolt {
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+}
+
+interface SonicRingHazard {
+  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  vz: number;
 }
 
 interface RunnerPickup {
@@ -44,6 +66,7 @@ interface RunnerObstacle {
   x: number;
   z: number;
   halfW: number;
+  jumpClearY: number;
 }
 
 interface SparkParticle {
@@ -55,10 +78,13 @@ interface SparkParticle {
   maxLife: number;
 }
 
+const MAX_CLIP_AMMO = 12;
+const RELOAD_SEC = 0.28;
+
 /**
- * Three.js Third-Person Runner + Electric Bat Combat Engine.
- * Uncle sprints through midnight environments dodging hazards while chasing & swatting
- * incoming and back-chasing mosquitoes with an electrified neon racket.
+ * Three.js Third-Person Runner, Plasma Blaster & Electric Bat Engine.
+ * Features a 16-joint articulated hero rig, raycast 3D mosquito shooting,
+ * jumpable road obstacles, electric bat chaser defense, boss fights, and procedural PBR night streets.
  */
 export class Runner3DEngine {
   private canvas: HTMLCanvasElement;
@@ -66,7 +92,9 @@ export class Runner3DEngine {
 
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 140);
+  private camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 160);
+  private raycaster = new THREE.Raycaster();
+  private textures: RunnerWorldTextureSet | null = null;
 
   private rafId = 0;
   private suspended = true;
@@ -77,80 +105,124 @@ export class Runner3DEngine {
   private mode: 'campaign' | 'endless' = 'campaign';
   private level: LevelConfig = getRunnerLevelConfig(1);
   private heroId: RunnerCharacterId = 'grandpa';
+  private heroRig!: RunnerHeroRig;
 
-  // Player state
-  private runnerGroup = new THREE.Group();
-  private legL!: THREE.Mesh;
-  private legR!: THREE.Mesh;
-  private armL!: THREE.Mesh;
-  private capeMesh: THREE.Mesh | null = null;
-  private batPivot = new THREE.Group();
-  private batGlowLight!: THREE.PointLight;
-  private slashArcMesh!: THREE.Mesh;
-  private targetRingMesh!: THREE.Mesh;
-
+  // Player kinematics & weapons state
   private playerX = 0;
   private targetX = 0;
+  private jumpY = 0;
+  private jumpVelY = 0;
   private runSpeed = 14.5;
   private swingTimer = 0;
   private swingCooldown = 0;
+  private shootRecoil = 0;
+  private shootCooldown = 0;
+  private aimYaw = 0;
+  private aimPitch = 0;
+  private blasterAmmo = MAX_CLIP_AMMO;
+  private bulletsRemaining = 23;
+  private reloadTimer = 0;
   private shockwaveCharge = 35;
   private shockwaveExpand = 0;
   private hurtFlashTimer = 0;
 
-  // Run stats
+  // Run progression stats
   private hearts = 4;
   private maxHearts = 4;
   private kills = 0;
   private score = 0;
   private combo = 0;
   private maxCombo = 0;
-  private totalSwings = 0;
-  private hitSwings = 0;
+  private totalAttacks = 0;
+  private hitAttacks = 0;
   private scoreMultiplier = 1;
   private revivedUsed = false;
+  private bossSpawned = false;
+  private bossBug: RunnerBug | null = null;
 
-  // Spawners & entities
-  private spawnBugTimer = 0.6;
-  private spawnPropTimer = 1.4;
+  // Entities & pools
+  private spawnBugTimer = 0.5;
+  private spawnPropTimer = 1.2;
   private bugs: RunnerBug[] = [];
+  private bolts: PlasmaBolt[] = [];
+  private ringHazards: SonicRingHazard[] = [];
   private pickups: RunnerPickup[] = [];
   private obstacles: RunnerObstacle[] = [];
   private sparks: SparkParticle[] = [];
   private pillars: THREE.Group[] = [];
+  private buildings: THREE.Group[] = [];
+  private buildingMats: THREE.MeshStandardMaterial[] = [];
+  private neonSigns: THREE.Mesh[] = [];
+  private overheadArches: THREE.Group[] = [];
+  private trees: THREE.Group[] = [];
+  private curbstones: THREE.Mesh[] = [];
   private trackStripes: THREE.Mesh[] = [];
-  private roadMesh!: THREE.Mesh;
+  private roadMat!: THREE.MeshStandardMaterial;
+  private railMat!: THREE.MeshStandardMaterial;
+  private weatherPoints!: THREE.Points;
+  private weatherMode: 'none' | 'rain' | 'embers' = 'none';
+  private lockRingMesh!: THREE.Mesh;
+  private batStrikeRingMesh!: THREE.Mesh;
+  private aimLaserLine!: THREE.Line;
+  private lockedBug: RunnerBug | null = null;
+  private batInRange = false;
 
   // Controls
   private keysHeld = { left: false, right: false };
   private pointerDown = false;
   private activePointerId: number | null = null;
   private downScreenX = 0;
+  private downScreenY = 0;
   private downPlayerX = 0;
   private downTime = 0;
   private didDrag = false;
+  private didSwipeJump = false;
+  private mouseAimActive = false;
+  private hoverNdc = new THREE.Vector2(0, 0.08);
 
-  // Shared materials/geometries for zero-leak 60fps pooling
+  // Shared geometries & materials for 60 FPS zero-allocation pools
   private sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
-  private coinGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.08, 12);
+  private coinGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14);
   private batOrbGeo = new THREE.OctahedronGeometry(0.32, 1);
+  private boltCoreGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.95, 8);
+  private boltHaloGeo = new THREE.CylinderGeometry(0.14, 0.14, 1.05, 8);
+  private sonicRingGeo = new THREE.TorusGeometry(0.55, 0.08, 8, 20);
   private bugBodyGeo = new THREE.SphereGeometry(0.32, 12, 12);
-  private bugEyeGeo = new THREE.SphereGeometry(0.08, 8, 8);
-  private bugWingGeo = new THREE.PlaneGeometry(0.55, 0.22);
-  private stoolSeatGeo = new THREE.BoxGeometry(1.1, 0.22, 0.9);
-  private stoolBaseGeo = new THREE.BoxGeometry(0.9, 0.6, 0.7);
+  private bugHeadGeo = new THREE.SphereGeometry(0.18, 10, 10);
+  private bugProboscisGeo = new THREE.ConeGeometry(0.032, 0.36, 6);
+  private bugEyeGeo = new THREE.SphereGeometry(0.075, 8, 8);
+  private bugWingGeo = new THREE.PlaneGeometry(0.62, 0.24);
+  private coneGeo = new THREE.ConeGeometry(0.36, 0.85, 12);
+  private coneBaseGeo = new THREE.BoxGeometry(0.76, 0.1, 0.76);
+  private stoolSeatGeo = new THREE.BoxGeometry(1.08, 0.18, 0.78);
+  private stoolLegGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.62, 8);
+  private crateGeo = new THREE.BoxGeometry(0.88, 0.78, 0.88);
 
-  private bugMatNormal = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45 });
-  private bugMatSinger = new THREE.MeshStandardMaterial({ color: 0xd946ef, roughness: 0.45 });
-  private bugMatTank = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+  private bugMatNormal = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42 });
+  private bugMatSinger = new THREE.MeshStandardMaterial({ color: 0xd946ef, roughness: 0.38 });
+  private bugMatTank = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.36, metalness: 0.35 });
+  private bugMatBoss = new THREE.MeshStandardMaterial({
+    color: 0xbe123c,
+    emissive: 0x881337,
+    emissiveIntensity: 0.65,
+    roughness: 0.32,
+  });
   private bugEyeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
   private bugEyeCyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  private bugEyeGoldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
   private bugWingMat = new THREE.MeshBasicMaterial({
     color: 0xe0f2fe,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.74,
     side: THREE.DoubleSide,
   });
+  private boltCoreMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  private boltHaloMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.55,
+  });
+  private sonicRingMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
   private coinMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
     emissive: 0xb45309,
@@ -161,17 +233,31 @@ export class Runner3DEngine {
     emissive: 0x0284c7,
     emissiveIntensity: 0.9,
   });
-  private stoolSeatMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
-  private stoolBaseMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 });
+  private coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+  private coneStripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  private darkSlateMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+  private woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 });
+  private crateMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.78 });
   private sparkMatBlue = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   private sparkMatPink = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
   private sparkMatGold = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+  private sparkMatRed = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
 
+    this.boltCoreGeo.rotateX(Math.PI / 2);
+    this.boltHaloGeo.rotateX(Math.PI / 2);
+
     this.initRendererSafely();
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+    try {
+      this.textures = createRunnerWorldTextures(maxAniso);
+    } catch {
+      this.textures = null;
+    }
+
     this.buildEnvironment();
     this.heroId = storage.getSelectedCharacter();
     this.buildRunnerHero(this.heroId);
@@ -200,6 +286,14 @@ export class Runner3DEngine {
     }
   }
 
+  /** Syncs the 3D hero mesh live (even while browsing the menu showcase). */
+  setHeroCharacter(charId: RunnerCharacterId): void {
+    if (this.heroId !== charId || !this.heroRig) {
+      this.heroId = charId;
+      this.buildRunnerHero(charId);
+    }
+  }
+
   private initRendererSafely(): void {
     try {
       const r = new THREE.WebGLRenderer({
@@ -208,6 +302,8 @@ export class Runner3DEngine {
         powerPreference: 'high-performance',
       });
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.08;
       this.renderer = r;
     } catch {
       this.renderer = null;
@@ -216,270 +312,280 @@ export class Runner3DEngine {
 
   private buildEnvironment(): void {
     this.scene.background = new THREE.Color(0x091024);
-    this.scene.fog = new THREE.FogExp2(0x091024, 0.022);
+    this.scene.fog = new THREE.FogExp2(0x091024, 0.017);
 
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.15);
-    const dir = new THREE.DirectionalLight(0xfef3c7, 2.0);
-    dir.position.set(6, 14, 8);
-    this.scene.add(hemi, dir);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.25);
+    const dir = new THREE.DirectionalLight(0xfef3c7, 2.2);
+    dir.position.set(7, 16, 9);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.75);
+    rim.position.set(-8, 6, -12);
+    this.scene.add(hemi, dir, rim);
 
-    // Moon in distance sky
+    // Night Starfield
+    const starPositions = new Float32Array(260 * 3);
+    for (let i = 0; i < 260; i++) {
+      starPositions[i * 3] = (Math.random() - 0.5) * 140;
+      starPositions[i * 3 + 1] = 12 + Math.random() * 38;
+      starPositions[i * 3 + 2] = -25 - Math.random() * 90;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.28, transparent: true, opacity: 0.78 })
+    );
+    this.scene.add(stars);
+
+    // Halo Moon in Sky
     const moon = new THREE.Mesh(
-      new THREE.SphereGeometry(4.2, 20, 20),
-      new THREE.MeshBasicMaterial({ color: 0xffe58f })
+      new THREE.SphereGeometry(4.4, 24, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffeba8 })
     );
-    moon.position.set(-14, 18, -75);
+    moon.position.set(-16, 20, -82);
     this.scene.add(moon);
+    if (this.textures?.glowMap) {
+      const moonHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.glowMap,
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      moonHalo.scale.set(22, 22, 1);
+      moonHalo.position.copy(moon.position);
+      this.scene.add(moonHalo);
+    }
 
-    // Corridor / Rooftop Floor
-    this.roadMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(9.2, 110),
-      new THREE.MeshStandardMaterial({ color: 0x16203d, roughness: 0.85, metalness: 0.1 })
-    );
-    this.roadMesh.rotation.x = -Math.PI / 2;
-    this.roadMesh.position.set(0, 0, -40);
-    this.scene.add(this.roadMesh);
+    // Detailed Procedural Asphalt Road (8.6m wide, 120m deep)
+    this.roadMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures?.roadMap ?? null,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 120), this.roadMat);
+    roadMesh.rotation.x = -Math.PI / 2;
+    roadMesh.position.set(0, 0, -45);
+    this.scene.add(roadMesh);
 
-    // Neon glowing side rails
-    const railMat = new THREE.MeshStandardMaterial({
+    // Left & Right Raised Sidewalks
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures?.sidewalkMap ?? null,
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+    for (const sx of [-6.35, 6.35]) {
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.22, 120), sidewalkMat);
+      walk.position.set(sx, 0.06, -45);
+      this.scene.add(walk);
+    }
+
+    // Neon road guide strips + Alternating Painted Curbstones
+    this.railMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.85,
     });
-    for (const side of [-4.5, 4.5]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 110), railMat);
-      rail.position.set(side, 0.08, -40);
+    for (const side of [-4.32, 4.32]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 120), this.railMat);
+      rail.position.set(side, 0.04, -45);
       this.scene.add(rail);
     }
 
-    // Repeating floor speed stripes
-    const stripeGeo = new THREE.PlaneGeometry(0.26, 2.4);
-    const stripeMat = new THREE.MeshBasicMaterial({ color: 0x475569 });
+    const curbGeo = new THREE.BoxGeometry(0.28, 0.2, 2.6);
+    const curbGold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.6 });
+    const curbDark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+    for (let i = 0; i < 24; i++) {
+      const z = 8 - i * 4.8;
+      const mat = i % 2 === 0 ? curbGold : curbDark;
+      for (const sx of [-4.48, 4.48]) {
+        const c = new THREE.Mesh(curbGeo, mat);
+        c.position.set(sx, 0.1, z);
+        this.curbstones.push(c);
+        this.scene.add(c);
+      }
+    }
+
+    // Auxiliary ground center glow dashes for crisp speed perception
+    const stripeGeo = new THREE.PlaneGeometry(0.2, 2.2);
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
     for (let i = 0; i < 12; i++) {
       const s = new THREE.Mesh(stripeGeo, stripeMat);
       s.rotation.x = -Math.PI / 2;
-      s.position.set(0, 0.015, 6 - i * 8);
+      s.position.set(0, 0.015, 6 - i * 9);
       this.trackStripes.push(s);
       this.scene.add(s);
     }
 
-    // Repeating lamp / hostel pillars
-    const postGeo = new THREE.BoxGeometry(0.34, 4.4, 0.34);
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
-    const bulbGeo = new THREE.SphereGeometry(0.24, 10, 10);
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
-    for (let i = 0; i < 10; i++) {
-      const z = -i * 10;
-      for (const sx of [-4.8, 4.8]) {
+    // Curved Streetlamps with glowing heads & warm light pools on the asphalt
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 5.1, 8);
+    const armGeo = new THREE.BoxGeometry(1.15, 0.1, 0.1);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.5 });
+    const bulbGeo = new THREE.SphereGeometry(0.22, 10, 10);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe596 });
+    const poolGeo = new THREE.PlaneGeometry(4.2, 4.2);
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: this.textures?.glowMap ?? null,
+      color: 0xffd166,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 8; i++) {
+      const z = 2 - i * 14;
+      for (const sx of [-4.9, 4.9]) {
         const g = new THREE.Group();
-        const post = new THREE.Mesh(postGeo, postMat);
-        post.position.y = 2.2;
+        const post = new THREE.Mesh(poleGeo, poleMat);
+        post.position.y = 2.55;
+        const arm = new THREE.Mesh(armGeo, poleMat);
+        arm.position.set(sx < 0 ? 0.5 : -0.5, 5.05, 0);
         const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-        bulb.position.set(sx < 0 ? 0.4 : -0.4, 4.2, 0);
-        g.add(post, bulb);
+        bulb.position.set(sx < 0 ? 0.95 : -0.95, 4.92, 0);
+        const pool = new THREE.Mesh(poolGeo, poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(sx < 0 ? 1.45 : -1.45, 0.02, 0);
+        g.add(post, arm, bulb, pool);
         g.position.set(sx, 0, z);
         this.pillars.push(g);
         this.scene.add(g);
       }
     }
+
+    // Neighborhood Lit Buildings + Optional Neon Bazaar Billboards along Left & Right Edges
+    const bMaps = this.textures?.buildingMaps ?? [];
+    const neonColors = [0xf472b6, 0x22d3ee, 0xfacc15, 0xa78bfa];
+    for (let i = 0; i < 10; i++) {
+      const z = -i * 11;
+      for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const sx = sideIdx === 0 ? -10.8 : 10.8;
+        const bGroup = new THREE.Group();
+        const bh = 9.5 + ((i * 7 + sideIdx * 3) % 5) * 1.4;
+        const map = bMaps[(i + sideIdx) % Math.max(1, bMaps.length)] ?? null;
+        const bMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map, roughness: 0.82 });
+        this.buildingMats.push(bMat);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, bh, 8.6), bMat);
+        body.position.y = bh / 2;
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.3, 10), this.darkSlateMat);
+        tank.position.set(sx < 0 ? 0.9 : -0.9, bh + 0.65, 0);
+
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(0.25, 1.15, 3.6),
+          new THREE.MeshBasicMaterial({ color: neonColors[(i + sideIdx) % neonColors.length] })
+        );
+        sign.position.set(sx < 0 ? 2.72 : -2.72, 3.3, 0);
+        sign.visible = false;
+        this.neonSigns.push(sign);
+
+        bGroup.add(body, tank, sign);
+        bGroup.position.set(sx, 0, z);
+        this.buildings.push(bGroup);
+        this.scene.add(bGroup);
+      }
+    }
+
+    // Overhead Highway / Skybridge Arches (visible on Flyover, Voltage & Boss Finale levels)
+    const archMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.55 });
+    const archStripMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    for (let i = 0; i < 3; i++) {
+      const arch = new THREE.Group();
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.48, 7.2, 0.55), archMat);
+      postL.position.set(-5.1, 3.6, 0);
+      const postR = new THREE.Mesh(new THREE.BoxGeometry(0.48, 7.2, 0.55), archMat);
+      postR.position.set(5.1, 3.6, 0);
+      const span = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.55, 0.7), archMat);
+      span.position.set(0, 7.1, 0);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.14, 0.76), archStripMat);
+      glow.position.set(0, 6.78, 0);
+      arch.add(postL, postR, span, glow);
+      arch.position.set(0, 0, -14 - i * 36);
+      arch.visible = false;
+      this.overheadArches.push(arch);
+      this.scene.add(arch);
+    }
+
+    // Dynamic Monsoon Rain / Boss Ember Particle Field
+    const weatherCount = 200;
+    const wPositions = new Float32Array(weatherCount * 3);
+    for (let i = 0; i < weatherCount; i++) {
+      wPositions[i * 3] = (Math.random() - 0.5) * 16;
+      wPositions[i * 3 + 1] = 0.4 + Math.random() * 11;
+      wPositions[i * 3 + 2] = 6 - Math.random() * 52;
+    }
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute('position', new THREE.BufferAttribute(wPositions, 3));
+    this.weatherPoints = new THREE.Points(
+      wGeo,
+      new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.16, transparent: true, opacity: 0.72 })
+    );
+    this.weatherPoints.visible = false;
+    this.scene.add(this.weatherPoints);
+
+    // Roadside Street Trees between lamp posts
+    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.22, 2.2, 8);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 });
+    const leafGeo = new THREE.DodecahedronGeometry(1.15, 1);
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.82 });
+    for (let i = 0; i < 7; i++) {
+      const z = -5 - i * 16;
+      for (const sx of [-6.9, 6.9]) {
+        const tree = new THREE.Group();
+        const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+        trunk.position.y = 1.1;
+        const crownA = new THREE.Mesh(leafGeo, leafMat);
+        crownA.position.y = 2.75;
+        const crownB = new THREE.Mesh(leafGeo, leafMat);
+        crownB.scale.setScalar(0.72);
+        crownB.position.set(0.25, 3.65, 0.15);
+        tree.add(trunk, crownA, crownB);
+        tree.position.set(sx, 0, z);
+        this.trees.push(tree);
+        this.scene.add(tree);
+      }
+    }
+
+    // 3D Target Lock Hologram Ring hovering on currently targeted mosquito
+    this.lockRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.58, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    this.lockRingMesh.visible = false;
+    this.scene.add(this.lockRingMesh);
+
+    // Subtle ground ring showing close-range Electric Bat Strike Zone around hero
+    this.batStrikeRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(2.35, 2.52, 36),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.2, side: THREE.DoubleSide })
+    );
+    this.batStrikeRingMesh.rotation.x = -Math.PI / 2;
+    this.batStrikeRingMesh.position.y = 0.04;
+    this.batStrikeRingMesh.visible = false;
+    this.scene.add(this.batStrikeRingMesh);
+
+    // Real-time Laser Sight Line from Hero Blaster Muzzle to Target
+    const laserGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 1.3, 0),
+      new THREE.Vector3(0, 1.4, -22),
+    ]);
+    this.aimLaserLine = new THREE.Line(
+      laserGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+    );
+    this.aimLaserLine.visible = false;
+    this.aimLaserLine.frustumCulled = false;
+    this.scene.add(this.aimLaserLine);
   }
 
   private buildRunnerHero(charId: RunnerCharacterId): void {
-    this.scene.remove(this.runnerGroup);
-    this.runnerGroup = new THREE.Group();
-    this.capeMesh = null;
-
-    const char = getRunnerCharacter(charId);
-    const skinMat = new THREE.MeshStandardMaterial({ color: char.skinColor, roughness: 0.7 });
-    const outfitMat = new THREE.MeshStandardMaterial({ color: char.outfitColor, roughness: 0.65 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: char.accentColor, roughness: 0.72 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: char.hairColor, roughness: 0.6 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
-
-    // Torso (wider skirt/kurti flare for lady, slightly shorter athletic scale for kid)
-    const isKid = char.style === 'kid';
-    if (isKid) {
-      this.runnerGroup.scale.setScalar(0.86);
-    } else {
-      this.runnerGroup.scale.setScalar(1);
+    if (this.heroRig) {
+      this.scene.remove(this.heroRig.group);
     }
-    const torsoW = char.style === 'lady' ? 0.7 : 0.74;
-    const torsoH = char.style === 'lady' ? 0.92 : 0.85;
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, torsoH, 0.44), outfitMat);
-    torso.position.y = 1.15;
-    this.runnerGroup.add(torso);
-
-    if (char.style === 'lady') {
-      const flare = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.5, 10), outfitMat);
-      flare.position.y = 0.82;
-      const sash = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.48), accentMat);
-      sash.position.y = 1.05;
-      sash.rotation.z = 0.18;
-      this.runnerGroup.add(flare, sash);
-    } else if (char.style === 'hero' || char.style === 'ninja') {
-      const cloak = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, char.style === 'hero' ? 1.02 : 0.78, 0.08),
-        new THREE.MeshStandardMaterial({ color: char.accentColor, roughness: 0.55 })
-      );
-      cloak.position.set(0, 1.08, 0.28);
-      cloak.rotation.x = 0.25;
-      this.capeMesh = cloak;
-      this.runnerGroup.add(cloak);
-    }
-
-    // Head + distinctive hair / cap / visor / mask
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), skinMat);
-    head.position.y = 1.88;
-    this.runnerGroup.add(head);
-
-    if (char.style === 'grandpa') {
-      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
-      hair.position.y = 1.94;
-      const specs = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.12), darkMat);
-      specs.position.set(0, 1.9, -0.27);
-      const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.08), hairMat);
-      mustache.position.set(0, 1.77, -0.3);
-      this.runnerGroup.add(hair, specs, mustache);
-    } else if (char.style === 'kid') {
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), accentMat);
-      dome.position.y = 1.94;
-      // Backwards gamer cap brim facing camera (+Z)
-      const backBrim = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.32), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
-      backBrim.position.set(0, 1.98, 0.24);
-      this.runnerGroup.add(dome, backBrim);
-    } else if (char.style === 'young') {
-      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
-      hair.position.y = 1.95;
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.34), accentMat);
-      cap.position.set(0, 2.04, -0.18);
-      this.runnerGroup.add(hair, cap);
-    } else if (char.style === 'lady') {
-      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), hairMat);
-      hair.position.y = 1.93;
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), hairMat);
-      bun.position.set(0, 2.05, 0.28);
-      const bindi = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2a55 }));
-      bindi.position.set(0, 1.93, -0.32);
-      this.runnerGroup.add(hair, bun, bindi);
-    } else if (char.style === 'cyber') {
-      const helmet = new THREE.Mesh(
-        new THREE.SphereGeometry(0.36, 14, 12),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3, metalness: 0.7 })
-      );
-      helmet.position.y = 1.9;
-      const neonVisor = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.15, 0.16), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
-      neonVisor.position.set(0, 1.9, -0.28);
-      this.runnerGroup.add(helmet, neonVisor);
-    } else if (char.style === 'ninja') {
-      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12), outfitMat);
-      hood.position.y = 1.9;
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.56), accentMat);
-      band.position.y = 2.01;
-      const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.12), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
-      eyes.position.set(0, 1.91, -0.29);
-      this.runnerGroup.add(hood, band, eyes);
-    } else if (char.style === 'disco') {
-      const afro = new THREE.Mesh(new THREE.SphereGeometry(0.4, 14, 12), hairMat);
-      afro.position.set(0, 2.04, 0.02);
-      const shades = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 0.13, 0.12),
-        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-      );
-      shades.position.set(0, 1.9, -0.28);
-      this.runnerGroup.add(afro, shades);
-    } else {
-      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
-      hair.position.y = 1.94;
-      const visor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 0.13, 0.14),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-      );
-      visor.position.set(0, 1.91, -0.28);
-      this.runnerGroup.add(hair, visor);
-    }
-
-    // Legs
-    const legGeo = new THREE.BoxGeometry(0.24, 0.72, 0.24);
-    this.legL = new THREE.Mesh(legGeo, accentMat);
-    this.legL.position.set(-0.19, 0.36, 0);
-    this.legR = new THREE.Mesh(legGeo, accentMat);
-    this.legR.position.set(0.19, 0.36, 0);
-    this.runnerGroup.add(this.legL, this.legR);
-
-    // Left Arm
-    this.armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.2), outfitMat);
-    this.armL.position.set(-0.5, 1.2, 0);
-    this.runnerGroup.add(this.armL);
-
-    // Right Arm + Electric Mosquito Bat themed to hero!
-    this.batPivot = new THREE.Group();
-    this.batPivot.position.set(0.52, 1.25, -0.1);
-
-    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.2), outfitMat);
-    armR.position.set(0, -0.1, -0.18);
-    armR.rotation.x = Math.PI * 0.35;
-    this.batPivot.add(armR);
-
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.05, 0.62, 8),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 })
-    );
-    handle.rotation.x = Math.PI / 2;
-    handle.position.set(0, 0.05, -0.68);
-    this.batPivot.add(handle);
-
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.055, 8, 20),
-      new THREE.MeshStandardMaterial({
-        color: char.batColor,
-        emissive: char.batColor,
-        emissiveIntensity: 1.5,
-      })
-    );
-    rim.scale.set(0.85, 1.15, 1);
-    rim.rotation.x = Math.PI * 0.42;
-    rim.position.set(0, 0.14, -1.25);
-    this.batPivot.add(rim);
-
-    const meshCore = new THREE.Mesh(
-      new THREE.CircleGeometry(0.38, 16),
-      new THREE.MeshBasicMaterial({
-        color: char.batColor,
-        transparent: true,
-        opacity: 0.35,
-        side: THREE.DoubleSide,
-      })
-    );
-    meshCore.scale.set(0.85, 1.15, 1);
-    meshCore.rotation.x = Math.PI * 0.42;
-    meshCore.position.set(0, 0.14, -1.25);
-    this.batPivot.add(meshCore);
-
-    this.batGlowLight = new THREE.PointLight(char.batColor, 1.6, 7);
-    this.batGlowLight.position.set(0, 0.4, -1.2);
-    this.batPivot.add(this.batGlowLight);
-
-    this.runnerGroup.add(this.batPivot);
-
-    // 360-degree Electric Swing Slash Ring attached to runner
-    this.slashArcMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(1.75, 0.09, 8, 28, Math.PI * 1.45),
-      new THREE.MeshBasicMaterial({ color: char.batColor, transparent: true, opacity: 0 })
-    );
-    this.slashArcMesh.rotation.x = Math.PI / 2;
-    this.slashArcMesh.position.y = 1.25;
-    this.runnerGroup.add(this.slashArcMesh);
-
-    // Expanding Mega Shockwave Ring
-    this.targetRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.8, 1.15, 32),
-      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0, side: THREE.DoubleSide })
-    );
-    this.targetRingMesh.rotation.x = -Math.PI / 2;
-    this.targetRingMesh.position.y = 0.06;
-    this.runnerGroup.add(this.targetRingMesh);
-
-    this.scene.add(this.runnerGroup);
+    this.heroRig = new RunnerHeroRig(charId);
+    this.scene.add(this.heroRig.group);
   }
 
   private handlePointerUp = (e: PointerEvent): void => {
@@ -488,8 +594,11 @@ export class Runner3DEngine {
     this.pointerDown = false;
     this.activePointerId = null;
     if (this.phase !== 'playing' || this.suspended) return;
-    if (!this.didDrag || performance.now() - this.downTime < 220) {
-      this.swingElectricBat();
+
+    // Quick tap without drag or jump swipe fires the 3D Plasma Blaster right where tapped!
+    if (!this.didDrag && !this.didSwipeJump && performance.now() - this.downTime < 260) {
+      const ndc = this.clientToNdc(e.clientX, e.clientY);
+      this.shootBlasterAt(ndc.x, ndc.y);
     }
   };
 
@@ -508,10 +617,23 @@ export class Runner3DEngine {
     if (this.phase !== 'playing' || this.suspended) return;
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.keysHeld.left = true;
     if (e.code === 'ArrowRight' || e.code === 'KeyD') this.keysHeld.right = true;
-    if (e.code === 'Space' && !e.repeat) {
+    if ((e.code === 'ArrowUp' || e.code === 'KeyW') && !e.repeat) {
+      e.preventDefault();
+      audioEngine.unlock();
+      this.jump();
+    }
+    if ((e.code === 'KeyJ' || e.code === 'KeyQ' || e.code === 'Enter') && !e.repeat) {
+      e.preventDefault();
+      audioEngine.unlock();
+      this.shootBlasterAt();
+    }
+    if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat) {
       e.preventDefault();
       audioEngine.unlock();
       this.swingElectricBat();
+    }
+    if (e.code === 'KeyR' && !e.repeat) {
+      this.manualReload();
     }
   };
 
@@ -520,35 +642,71 @@ export class Runner3DEngine {
     if (e.code === 'ArrowRight' || e.code === 'KeyD') this.keysHeld.right = false;
   };
 
+  private clientToNdc(clientX: number, clientY: number): THREE.Vector2 {
+    const rect = this.canvas.getBoundingClientRect();
+    return new THREE.Vector2(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    );
+  }
+
   private bindEvents(): void {
-    this.canvas.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'playing' || this.suspended) return;
-      audioEngine.unlock();
-      this.pointerDown = true;
-      this.activePointerId = e.pointerId;
-      this.downScreenX = e.clientX;
-      this.downPlayerX = this.targetX;
-      this.downTime = performance.now();
-      this.didDrag = false;
-      if (e.pointerType === 'mouse' && e.button === 0) {
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.phase === 'playing') {
+        e.preventDefault();
         this.swingElectricBat();
       }
     });
 
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.phase !== 'playing' || this.suspended) return;
+      audioEngine.unlock();
+      const ndc = this.clientToNdc(e.clientX, e.clientY);
+      this.hoverNdc.copy(ndc);
+
+      if (e.pointerType === 'mouse') {
+        this.mouseAimActive = true;
+        if (e.button === 0) {
+          this.shootBlasterAt(ndc.x, ndc.y);
+        } else if (e.button === 2) {
+          this.swingElectricBat();
+        }
+        return;
+      }
+
+      this.mouseAimActive = false;
+      this.pointerDown = true;
+      this.activePointerId = e.pointerId;
+      this.downScreenX = e.clientX;
+      this.downScreenY = e.clientY;
+      this.downPlayerX = this.targetX;
+      this.downTime = performance.now();
+      this.didDrag = false;
+      this.didSwipeJump = false;
+    });
+
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.phase !== 'playing' || this.suspended) return;
+      const ndc = this.clientToNdc(e.clientX, e.clientY);
+      this.hoverNdc.copy(ndc);
+
+      // Mouse movement strictly aims the blaster cursor without pulling lanes sideways!
       if (e.pointerType === 'mouse') {
-        const rect = this.canvas.getBoundingClientRect();
-        const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-        this.targetX = Math.max(-3.1, Math.min(3.1, nx * 3.2));
+        this.mouseAimActive = true;
         return;
       }
       if (!this.pointerDown || (this.activePointerId !== null && e.pointerId !== this.activePointerId)) return;
+
       const dx = e.clientX - this.downScreenX;
+      const dy = e.clientY - this.downScreenY;
+      if (dy < -36 && !this.didSwipeJump && Math.abs(dy) > Math.abs(dx)) {
+        this.didSwipeJump = true;
+        this.jump();
+      }
       if (Math.abs(dx) > 10) this.didDrag = true;
       const rect = this.canvas.getBoundingClientRect();
-      const deltaWorld = (dx / Math.max(1, rect.width)) * 7.2;
-      this.targetX = Math.max(-3.1, Math.min(3.1, this.downPlayerX + deltaWorld));
+      const deltaWorld = (dx / Math.max(1, rect.width)) * 7.4;
+      this.targetX = THREE.MathUtils.clamp(this.downPlayerX + deltaWorld, -3.2, 3.2);
     });
 
     window.addEventListener('pointerup', this.handlePointerUp);
@@ -581,8 +739,10 @@ export class Runner3DEngine {
     this.phase = 'playing';
     this.setSuspended(false);
     audioEngine.playMeme('memeChalo', true);
+    telemetry.log('level_start', { game: 'runner', mode: 'campaign', levelId: this.level.id });
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 48, locked: false, visible: true });
   }
 
   startEndlessMode(options?: StartRunOptions): void {
@@ -590,7 +750,7 @@ export class Runner3DEngine {
     this.level = {
       ...getRunnerLevelConfig(2),
       id: 99,
-      name: '3D Endless Bat Blitz',
+      name: '3D Endless Run & Shoot',
       playStyle: 'runner3d',
       targetKills: 999,
       speedMultiplier: 1.08,
@@ -599,8 +759,10 @@ export class Runner3DEngine {
     this.phase = 'playing';
     this.setSuspended(false);
     audioEngine.playMeme('memeChalo', true);
+    telemetry.log('level_start', { game: 'runner', mode: 'endless', levelId: 99 });
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 48, locked: false, visible: true });
   }
 
   pause(): void {
@@ -608,6 +770,10 @@ export class Runner3DEngine {
     this.phase = 'paused';
     this.pointerDown = false;
     this.keysHeld = { left: false, right: false };
+    this.lockRingMesh.visible = false;
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
     audioEngine.stopBuzz();
     this.callbacks.onPhaseChange('paused');
   }
@@ -623,7 +789,14 @@ export class Runner3DEngine {
     this.phase = 'menu';
     this.pointerDown = false;
     this.keysHeld = { left: false, right: false };
-    this.runnerGroup.visible = true;
+    this.heroRig.group.visible = true;
+    this.lockRingMesh.visible = false;
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
     this.clearEntities();
     audioEngine.stopBuzz();
     this.callbacks.onPhaseChange('menu');
@@ -634,6 +807,9 @@ export class Runner3DEngine {
     this.revivedUsed = true;
     this.hearts = Math.min(this.maxHearts, extraHearts);
     this.shockwaveCharge = 100;
+    this.bulletsRemaining += 10;
+    this.blasterAmmo = Math.min(MAX_CLIP_AMMO, this.bulletsRemaining);
+    this.reloadTimer = 0;
     this.clearEntities();
     this.phase = 'playing';
     this.lastFrameAt = performance.now();
@@ -642,123 +818,329 @@ export class Runner3DEngine {
     this.emitHud();
   }
 
+  jump(): void {
+    if (this.phase !== 'playing' || this.jumpY > 0.04) return;
+    this.jumpVelY = 11.4;
+    nativeBridge.haptic('ui');
+    audioEngine.playUiClick();
+  }
+
+  manualReload(): void {
+    if (this.phase !== 'playing' || this.reloadTimer > 0) return;
+    if (this.mode === 'campaign' && this.bulletsRemaining <= this.blasterAmmo) return;
+    if (this.blasterAmmo >= MAX_CLIP_AMMO) return;
+    this.reloadTimer = RELOAD_SEC;
+    audioEngine.playReloadClick(false);
+    this.emitHud();
+  }
+
+  /**
+   * Fires a 3D Plasma Bolt toward a specific screen NDC point (tap/click)
+   * or auto-locks the highest-priority mosquito ahead when called without coordinates (keyboard/HUD button).
+   */
+  shootBlasterAt(ndcX?: number, ndcY?: number): void {
+    if (this.phase !== 'playing' || this.shootCooldown > 0) return;
+
+    if (this.mode === 'campaign' && this.bulletsRemaining <= 0) {
+      audioEngine.playReloadClick(false);
+      this.emitHud();
+      return;
+    }
+
+    if (this.reloadTimer > 0) {
+      audioEngine.playReloadClick(false);
+      return;
+    }
+    if (this.blasterAmmo <= 0) {
+      this.reloadTimer = RELOAD_SEC;
+      audioEngine.playReloadClick(false);
+      this.emitHud();
+      return;
+    }
+
+    this.shootCooldown = 0.14;
+    this.shootRecoil = 1.0;
+    this.totalAttacks += 1;
+    this.blasterAmmo -= 1;
+    if (this.mode === 'campaign') {
+      this.bulletsRemaining = Math.max(0, this.bulletsRemaining - 1);
+    }
+    if (this.blasterAmmo <= 0 && (this.mode === 'endless' || this.bulletsRemaining > 0)) {
+      this.reloadTimer = RELOAD_SEC;
+    }
+
+    const aimNdc = new THREE.Vector2();
+    if (ndcX !== undefined && ndcY !== undefined) {
+      aimNdc.set(ndcX, ndcY);
+    } else {
+      this.getActiveAimNdc(aimNdc);
+    }
+    const target = this.pickMosquitoAtNdc(aimNdc.x, aimNdc.y);
+    nativeBridge.haptic('shot');
+    audioEngine.playGunshot(Boolean(target), this.combo, this.shockwaveCharge >= 100);
+
+    const muzzleWorld = new THREE.Vector3();
+    this.heroRig.getMuzzleWorldPosition(muzzleWorld);
+
+    const dir = new THREE.Vector3();
+    if (target) {
+      const bobY = target.y + Math.sin(target.bobPhase) * 0.14;
+      const aimPt = new THREE.Vector3(target.x, bobY, target.z);
+      dir.subVectors(aimPt, muzzleWorld).normalize();
+    } else {
+      this.raycaster.setFromCamera(aimNdc, this.camera);
+      const farPt = this.raycaster.ray.origin.clone().addScaledVector(this.raycaster.ray.direction, 42);
+      farPt.y = Math.max(0.65, farPt.y);
+      dir.subVectors(farPt, muzzleWorld).normalize();
+    }
+
+    // Update hero upper-left arm aim angles cleanly toward the shot direction
+    this.aimYaw = THREE.MathUtils.clamp(-Math.atan2(dir.x, -dir.z), -0.75, 0.75);
+    this.aimPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -0.5, 0.7)) * 0.85, -0.35, 0.65);
+
+    const boltGroup = new THREE.Group();
+    const skinId = storage.getData().equippedSkin;
+    const core = new THREE.Mesh(this.boltCoreGeo, this.boltCoreMat);
+    const halo = new THREE.Mesh(this.boltHaloGeo, this.boltHaloMat);
+    if (skinId === 'chappal') {
+      core.scale.set(2.4, 0.72, 1.35);
+      halo.scale.set(2.2, 0.78, 1.4);
+      (this.boltCoreMat as THREE.MeshBasicMaterial).color.setHex(0xfb7185);
+    } else if (skinId === 'belan') {
+      core.scale.set(1.85, 1.15, 1.85);
+      halo.scale.set(1.65, 1.2, 1.65);
+      (this.boltCoreMat as THREE.MeshBasicMaterial).color.setHex(0xd97706);
+    } else if (skinId === 'diya') {
+      (this.boltCoreMat as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
+    } else {
+      (this.boltCoreMat as THREE.MeshBasicMaterial).color.setHex(0xfef08a);
+    }
+    boltGroup.add(core, halo);
+    boltGroup.position.copy(muzzleWorld);
+    boltGroup.lookAt(muzzleWorld.clone().add(dir));
+    this.scene.add(boltGroup);
+
+    this.bolts.push({
+      mesh: boltGroup,
+      pos: muzzleWorld.clone(),
+      vel: dir.multiplyScalar(95),
+      life: 0.95,
+    });
+    this.emitHud();
+  }
+
+  private getActiveAimNdc(out: THREE.Vector2): THREE.Vector2 {
+    if (this.mouseAimActive) {
+      return out.copy(this.hoverNdc);
+    }
+    // On touch / keyboard without mouse hover, aim strictly straight ahead along the runner's lane
+    const forwardSight = new THREE.Vector3(this.playerX, 1.5 + this.jumpY, -24).project(this.camera);
+    return out.set(
+      THREE.MathUtils.clamp(forwardSight.x, -0.85, 0.85),
+      THREE.MathUtils.clamp(forwardSight.y, -0.5, 0.6)
+    );
+  }
+
+  private pickMosquitoAtNdc(ndcX: number, ndcY: number): RunnerBug | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const ray = this.raycaster.ray;
+    let best: RunnerBug | null = null;
+    let bestDistCam = Infinity;
+    const bugCenter = new THREE.Vector3();
+    const toBug = new THREE.Vector3();
+    const proj = new THREE.Vector3();
+
+    for (const b of this.bugs) {
+      if (b.knockedOut || b.z > 3.5) continue;
+      const bobY = b.y + Math.sin(b.bobPhase) * 0.14;
+      bugCenter.set(b.x, bobY, b.z);
+      toBug.subVectors(bugCenter, ray.origin);
+      if (toBug.dot(ray.direction) <= 0) continue;
+
+      // Exact 3D ray-to-sphere intersection around the mosquito's real body & wings (no auto-magnet!)
+      const exactRadius = b.kind === 'boss' ? b.hitRadius * 0.92 : b.hitRadius * 0.86;
+      const perpDistSq = ray.distanceSqToPoint(bugCenter);
+      if (perpDistSq > exactRadius * exactRadius) continue;
+
+      proj.copy(bugCenter).project(this.camera);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const distScreen = Math.hypot(proj.x - ndcX, proj.y - ndcY);
+      const maxNdc = b.kind === 'boss' ? 0.14 : 0.085;
+      if (distScreen > maxNdc) continue;
+
+      const camDist = toBug.length();
+      if (camDist < bestDistCam) {
+        bestDistCam = camDist;
+        best = b;
+      }
+    }
+    return best;
+  }
+
   swingElectricBat(): void {
     if (this.phase !== 'playing' || this.swingCooldown > 0) return;
     this.swingCooldown = 0.25;
     this.swingTimer = 0.26;
-    this.totalSwings += 1;
-    this.batGlowLight.intensity = 6;
+    this.totalAttacks += 1;
     nativeBridge.haptic('shot');
 
     const isMega = this.shockwaveCharge >= 100;
     if (isMega) {
       this.shockwaveCharge = 0;
+      this.blasterAmmo = MAX_CLIP_AMMO;
+      this.reloadTimer = 0;
       this.shockwaveExpand = 0.01;
       audioEngine.playElectricBatZap(this.combo, true);
     } else {
       audioEngine.playElectricBatZap(this.combo, false);
     }
 
-    const hitRangeZMin = isMega ? -12 : -4.2;
-    const hitRangeZMax = isMega ? 7 : 3.2;
-    const hitRangeX = isMega ? 9 : 2.35;
+    const hitRangeZMin = isMega ? -26 : -6.5;
+    const hitRangeZMax = isMega ? 6 : 2.6;
+    const hitRangeX = isMega ? 10 : 3.35;
 
     let hitAny = false;
     for (const b of this.bugs) {
       if (b.knockedOut) continue;
       if (b.z >= hitRangeZMin && b.z <= hitRangeZMax && Math.abs(b.x - this.playerX) <= hitRangeX) {
         hitAny = true;
-        b.hp -= isMega ? 3 : 1;
-        this.spawnSparks(b.x, b.y, b.z, b.kind === 'singer' ? 0xf472b6 : 0x38bdf8, 12);
-        if (b.hp <= 0) {
-          b.knockedOut = true;
-          b.koVelY = 6.5;
-          b.koVelZ = b.isChaser ? 9 : -14;
-          b.koLife = 0.45;
-          this.kills += 1;
-          this.combo += 1;
-          this.maxCombo = Math.max(this.maxCombo, this.combo);
-          const mult = computeComboMultiplier(this.combo);
-          const pts = (b.kind === 'singer' ? 250 : b.kind === 'tank' ? 200 : 120) * mult * this.scoreMultiplier;
-          this.score += pts;
-          if (!isMega) {
-            this.shockwaveCharge = Math.min(100, this.shockwaveCharge + 16);
-          }
-          if (b.kind === 'singer') {
-            storage.recordSpecialKill('singer');
-            if (storage.getData().singersSilenced >= 5) {
-              this.unlockBadge('singer_5');
-            }
-          }
-          this.unlockBadge('first_swat');
-          if (this.combo >= 8) {
-            this.unlockBadge('combo_8');
-          }
-          if (this.combo % 5 === 0) {
-            storage.addCoins(5);
-            audioEngine.playMeme('memeYeLe', false, 4500, this.kills / Math.max(1, this.level.targetKills), 0);
-          }
+        this.damageBug(b, isMega ? 5 : 2, !isMega, 28);
+      }
+    }
+
+    // Tactical Electric Bat Parry: Smash incoming Boss Sonic Rings cleanly!
+    for (let i = this.ringHazards.length - 1; i >= 0; i--) {
+      const r = this.ringHazards[i];
+      if (r.z >= hitRangeZMin && r.z <= hitRangeZMax && Math.abs(r.x - this.playerX) <= hitRangeX) {
+        hitAny = true;
+        this.score += 120 * this.scoreMultiplier;
+        if (!isMega) {
+          this.shockwaveCharge = Math.min(100, this.shockwaveCharge + 25);
         }
+        this.spawnSparks(r.x, r.y, r.z, 0xfde047, 10);
+        this.scene.remove(r.mesh);
+        this.ringHazards.splice(i, 1);
       }
     }
 
     if (hitAny) {
-      this.hitSwings += 1;
+      this.hitAttacks += 1;
       nativeBridge.haptic('hit');
       this.emitHud();
-      if (this.mode === 'campaign' && this.kills >= this.level.targetKills) {
+      if (this.mode === 'campaign' && this.kills >= this.level.targetKills && !this.bossBug) {
         this.triggerWin();
       }
-    } else {
+    } else if (!isMega) {
       this.combo = 0;
+    }
+  }
+
+  private damageBug(b: RunnerBug, dmg: number, grantCharge: boolean, killChargeGain = 12): void {
+    b.hp -= dmg;
+    const sparkColor =
+      b.kind === 'boss' ? 0xfb7185 : b.kind === 'singer' ? 0xf472b6 : b.kind === 'tank' ? 0xfbbf24 : 0x38bdf8;
+    this.spawnSparks(b.x, b.y, b.z, sparkColor, b.kind === 'boss' ? 16 : 11);
+
+    if (b.hp > 0) {
+      // Cracking tank armor ring gives unmistakable hit feedback!
+      if (b.shieldRing && b.hp <= 1) {
+        b.shieldRing.visible = false;
+      }
+      audioEngine.playUiClick();
+      return;
+    }
+
+    b.knockedOut = true;
+    b.koVelY = -6.5;
+    b.koVelZ = 0;
+    b.koLife = 0.22;
+    this.kills += 1;
+    this.combo += 1;
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+
+    const mult = computeComboMultiplier(this.combo);
+    const basePts =
+      b.kind === 'boss' ? 800 : b.kind === 'singer' ? 280 : b.kind === 'tank' ? 210 : 130;
+    this.score += basePts * mult * this.scoreMultiplier;
+
+    if (grantCharge) {
+      const bonusCharge = storage.getData().equippedSkin === 'diya' ? 16 : killChargeGain;
+      this.shockwaveCharge = Math.min(100, this.shockwaveCharge + (b.kind === 'boss' ? 40 : bonusCharge));
+    }
+
+    if (b.kind === 'boss') {
+      this.bossBug = null;
+      storage.recordSpecialKill('boss');
+      this.unlockBadge('night_king');
+      audioEngine.playMeme('memeYeLe', true);
+    } else if (b.kind === 'singer') {
+      storage.recordSpecialKill('singer');
+      if (storage.getData().singersSilenced >= 5) {
+        this.unlockBadge('singer_5');
+      }
+    }
+    this.unlockBadge('first_swat');
+    if (this.combo >= 8) {
+      this.unlockBadge('combo_8');
+    }
+    if (this.combo % 5 === 0) {
+      storage.addCoins(5);
+      audioEngine.playMeme('memeYeLe', false, 4500, this.kills / Math.max(1, this.level.targetKills), 0);
     }
   }
 
   private resetRun(options?: StartRunOptions): void {
     this.clearEntities();
-    const desiredHero = storage.getSelectedCharacter();
-    if (desiredHero !== this.heroId) {
-      this.heroId = desiredHero;
-      this.buildRunnerHero(desiredHero);
-    }
+    this.setHeroCharacter(storage.getSelectedCharacter());
     this.maxHearts = this.level.maxHearts + (options?.extraHeart ? 1 : 0);
     this.hearts = this.maxHearts;
     this.kills = 0;
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
-    this.totalSwings = 0;
-    this.hitSwings = 0;
+    this.totalAttacks = 0;
+    this.hitAttacks = 0;
     this.scoreMultiplier = options?.scoreMultiplier ?? 1;
     this.revivedUsed = false;
+    this.bossSpawned = false;
+    this.bossBug = null;
     this.playerX = 0;
     this.targetX = 0;
+    this.jumpY = 0;
+    this.jumpVelY = 0;
+    this.aimYaw = 0;
+    this.aimPitch = 0;
+    this.shootRecoil = 0;
+    this.shootCooldown = 0;
+    this.bulletsRemaining = this.mode === 'endless' ? 999 : this.level.bulletBudget;
+    this.blasterAmmo = Math.min(MAX_CLIP_AMMO, this.bulletsRemaining);
+    this.reloadTimer = 0;
     this.keysHeld = { left: false, right: false };
     this.pointerDown = false;
     this.hurtFlashTimer = 0;
     this.swingCooldown = 0;
     this.swingTimer = 0;
     this.shockwaveExpand = 0;
-    this.runnerGroup.visible = true;
-    (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
-    (this.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+    this.heroRig.group.visible = true;
+    (this.heroRig.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = 0;
     this.runSpeed = 14 + (this.level.speedMultiplier - 1) * 7;
     this.shockwaveCharge = options?.starterPowerUp === 'racket' ? 100 : 35;
     this.spawnBugTimer = 0.35;
-    this.spawnPropTimer = 1.2;
+    this.spawnPropTimer = 1.25;
     this.applyBiomeColors();
 
-    // Seed initial ahead mosquitoes + 1 chaser right away so gameplay hooks instantly!
-    this.spawnBug(false);
-    this.spawnBug(false);
-    this.spawnBug(true);
+    // Seed initial downrange targets ahead on the road so shooting begins right away!
+    this.spawnBug();
+    this.spawnBug();
+    this.spawnBug();
   }
 
   private applyBiomeColors(): void {
+    const id = Math.max(1, this.level.id);
     const palette = [
-      0x091024, 0x081a2c, 0x160a2e, 0x0b1f29, 0x220c1e, 0x0d1b36, 0x1e0e38, 0x0a1c26, 0x1d1130, 0x290c1a,
+      0x091024, 0x0b1630, 0x071b24, 0x160a2e, 0x260a1c, 0x0a1c36, 0x1d0e3a, 0x081726, 0x0c1b3b, 0x2a0919,
     ];
-    const bgHex = palette[(Math.max(1, this.level.id) - 1) % palette.length];
+    const bgHex = palette[(id - 1) % palette.length];
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(bgHex);
     } else {
@@ -767,113 +1149,242 @@ export class Runner3DEngine {
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(bgHex);
     } else {
-      this.scene.fog = new THREE.FogExp2(bgHex, 0.022);
+      this.scene.fog = new THREE.FogExp2(bgHex, 0.017);
+    }
+
+    // Distinct City Zones per Run Level: Terrace / Monsoon / Bazaar / Flyover / Boss Citadel
+    const isMonsoon = id === 3 || id === 8;
+    const isBazaar = id === 4 || id === 7 || id === 9;
+    const isFlyover = id === 6 || id === 8 || id === 9;
+    const isCitadel = id === 5 || id === 10;
+
+    // 1. Road Surface Sheen (glossy wet asphalt in Monsoon/Thunder, dry crisp tarmac otherwise)
+    this.roadMat.roughness = isMonsoon ? 0.24 : 0.72;
+    this.roadMat.metalness = isMonsoon ? 0.36 : 0.08;
+
+    // 2. Side Rail Neon Tint per Biome
+    const railColor = isCitadel ? 0xf43f5e : isBazaar ? 0xe879f9 : isMonsoon ? 0x22d3ee : 0x38bdf8;
+    this.railMat.color.setHex(railColor);
+    this.railMat.emissive.setHex(railColor);
+
+    // 3. Building Facade Style & City Skyline Height
+    const bMaps = this.textures?.buildingMaps ?? [];
+    const targetMapIdx = isCitadel ? 3 : isBazaar ? 2 : isFlyover || isMonsoon ? 1 : 0;
+    const skyscraperScaleY = isCitadel || isFlyover ? 1.38 : isBazaar ? 1.12 : 1.0;
+    for (let i = 0; i < this.buildings.length; i++) {
+      this.buildings[i].scale.y = skyscraperScaleY;
+      const mat = this.buildingMats[i];
+      if (mat && bMaps[targetMapIdx]) {
+        mat.map = bMaps[targetMapIdx];
+        mat.needsUpdate = true;
+      }
+    }
+
+    // 4. Neon Shop Signs (Bazaar, Disco, Voltage, Boss Finale) & Overhead Skyway Arches (Flyover, Boss)
+    for (const sign of this.neonSigns) {
+      sign.visible = isBazaar || isCitadel;
+    }
+    for (const arch of this.overheadArches) {
+      arch.visible = isFlyover || isCitadel;
+    }
+
+    // 5. Animated Weather Particles (Monsoon Rain or Citadel Embers)
+    this.weatherMode = isMonsoon ? 'rain' : isCitadel ? 'embers' : 'none';
+    this.weatherPoints.visible = this.weatherMode !== 'none';
+    const wMat = this.weatherPoints.material as THREE.PointsMaterial;
+    if (this.weatherMode === 'rain') {
+      wMat.color.setHex(0x7dd3fc);
+      wMat.size = 0.16;
+      wMat.opacity = 0.72;
+    } else if (this.weatherMode === 'embers') {
+      wMat.color.setHex(0xfbbf24);
+      wMat.size = 0.22;
+      wMat.opacity = 0.85;
     }
   }
 
   private clearEntities(): void {
     for (const b of this.bugs) this.scene.remove(b.mesh);
+    for (const p of this.bolts) this.scene.remove(p.mesh);
+    for (const r of this.ringHazards) this.scene.remove(r.mesh);
     for (const p of this.pickups) this.scene.remove(p.mesh);
     for (const o of this.obstacles) this.scene.remove(o.mesh);
     for (const s of this.sparks) this.scene.remove(s.mesh);
     this.bugs = [];
+    this.bolts = [];
+    this.ringHazards = [];
     this.pickups = [];
     this.obstacles = [];
     this.sparks = [];
+    this.bossBug = null;
+    this.lockedBug = null;
   }
 
-  private spawnBug(isChaser: boolean): void {
+  private spawnBug(forceBoss = false): void {
     const g = new THREE.Group();
-    const roll = Math.random();
-    const kind: RunnerBug['kind'] = roll < 0.22 ? 'singer' : roll < 0.42 ? 'tank' : 'normal';
-    const scale = kind === 'tank' ? 1.32 : kind === 'singer' ? 1.15 : 1.0;
+    const kind: RunnerBug['kind'] = forceBoss
+      ? 'boss'
+      : (() => {
+        const roll = Math.random();
+        return roll < 0.22 ? 'singer' : roll < 0.42 ? 'tank' : 'normal';
+      })();
+    const scale = kind === 'boss' ? 2.25 : kind === 'tank' ? 1.35 : kind === 'singer' ? 1.15 : 1.0;
 
-    const body = new THREE.Mesh(
-      this.bugBodyGeo,
-      kind === 'singer' ? this.bugMatSinger : kind === 'tank' ? this.bugMatTank : this.bugMatNormal
-    );
-    body.scale.set(0.85 * scale, 0.85 * scale, 1.4 * scale);
-    g.add(body);
+    const bodyMat =
+      kind === 'boss'
+        ? this.bugMatBoss
+        : kind === 'singer'
+          ? this.bugMatSinger
+          : kind === 'tank'
+            ? this.bugMatTank
+            : this.bugMatNormal;
 
-    const eyeMat = kind === 'singer' ? this.bugEyeCyanMat : this.bugEyeRedMat;
+    const abdomen = new THREE.Mesh(this.bugBodyGeo, bodyMat);
+    abdomen.scale.set(0.75 * scale, 0.72 * scale, 1.55 * scale);
+    g.add(abdomen);
+
+    const head = new THREE.Mesh(this.bugHeadGeo, bodyMat);
+    head.scale.setScalar(scale);
+    head.position.set(0, 0.06 * scale, 0.42 * scale);
+    const proboscis = new THREE.Mesh(this.bugProboscisGeo, this.darkSlateMat);
+    proboscis.scale.setScalar(scale);
+    proboscis.rotation.x = Math.PI * 0.56;
+    proboscis.position.set(0, -0.02 * scale, 0.68 * scale);
+    g.add(head, proboscis);
+
+    const eyeMat =
+      kind === 'boss' ? this.bugEyeGoldMat : kind === 'singer' ? this.bugEyeCyanMat : this.bugEyeRedMat;
     const eL = new THREE.Mesh(this.bugEyeGeo, eyeMat);
     eL.scale.setScalar(scale);
-    eL.position.set(-0.14 * scale, 0.08 * scale, 0.34 * scale);
+    eL.position.set(-0.11 * scale, 0.11 * scale, 0.52 * scale);
     const eR = new THREE.Mesh(this.bugEyeGeo, eyeMat);
     eR.scale.setScalar(scale);
-    eR.position.set(0.14 * scale, 0.08 * scale, 0.34 * scale);
+    eR.position.set(0.11 * scale, 0.11 * scale, 0.52 * scale);
     g.add(eL, eR);
+
+    let shieldRing: THREE.Mesh | undefined;
+    if (kind === 'boss') {
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.05, 6, 14), this.bugEyeGoldMat);
+      crown.rotation.x = Math.PI / 2;
+      crown.position.set(0, 0.48, 0.42);
+      g.add(crown);
+    } else if (kind === 'tank') {
+      shieldRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 6, 18), this.bugEyeGoldMat);
+      g.add(shieldRing);
+    }
 
     const wingL = new THREE.Mesh(this.bugWingGeo, this.bugWingMat);
     wingL.scale.setScalar(scale);
-    wingL.position.set(-0.36 * scale, 0.22 * scale, 0);
+    wingL.position.set(-0.4 * scale, 0.24 * scale, 0);
     const wingR = new THREE.Mesh(this.bugWingGeo, this.bugWingMat);
     wingR.scale.setScalar(scale);
-    wingR.position.set(0.36 * scale, 0.22 * scale, 0);
+    wingR.position.set(0.4 * scale, 0.24 * scale, 0);
     g.add(wingL, wingR);
 
-    const x = (Math.random() - 0.5) * 5.6;
-    const y = 1.25 + Math.random() * 0.55;
-    const z = isChaser ? 4.2 + Math.random() * 1.4 : -38 - Math.random() * 10;
+    const x = kind === 'boss' ? 0 : (Math.random() - 0.5) * 5.6;
+    const y = kind === 'boss' ? 2.15 : 1.25 + Math.random() * 0.7;
+    const z = kind === 'boss' ? -18 : -36 - Math.random() * 14;
     g.position.set(x, y, z);
-    if (isChaser) {
-      g.rotation.y = Math.PI; // Facing Uncle from behind
-    }
     this.scene.add(g);
 
-    this.bugs.push({
+    const hp = kind === 'boss' ? 8 : kind === 'tank' ? 2 : 1;
+    const bug: RunnerBug = {
       mesh: g,
       wingL,
       wingR,
+      shieldRing,
       kind,
-      isChaser,
-      hp: kind === 'tank' ? 2 : 1,
+      isChaser: false,
+      hp,
+      maxHp: hp,
+      hitRadius: kind === 'boss' ? 1.55 : 0.82 * scale,
       x,
       y,
       z,
-      vx: (Math.random() - 0.5) * 1.8,
-      vz: isChaser ? -1.45 - Math.random() * 0.5 : this.runSpeed * (0.85 + Math.random() * 0.25),
+      vx: kind === 'boss' ? 2.6 : (Math.random() - 0.5) * 1.6,
+      vz: kind === 'boss' ? 0 : this.runSpeed * (0.76 + Math.random() * 0.22),
       bobPhase: Math.random() * Math.PI * 2,
+      attackTimer: 1.6,
       knockedOut: false,
       koVelY: 0,
       koVelZ: 0,
       koLife: 0,
-    });
+    };
+    this.bugs.push(bug);
+    if (kind === 'boss') {
+      this.bossBug = bug;
+    }
   }
 
   private spawnProp(): void {
-    const laneX = (Math.floor(Math.random() * 5) - 2) * 1.25;
+    const laneX = (Math.floor(Math.random() * 5) - 2) * 1.3;
     const roll = Math.random();
-    if (roll < 0.48) {
-      // Coin or Battery Orb
-      const isBattery = Math.random() < 0.34;
+    if (roll < 0.45) {
+      const isBattery = Math.random() < 0.36;
       const mesh = new THREE.Mesh(
         isBattery ? this.batOrbGeo : this.coinGeo,
         isBattery ? this.batteryMat : this.coinMat
       );
       if (!isBattery) mesh.rotation.x = Math.PI / 2;
-      mesh.position.set(laneX, 0.9, -46);
+      mesh.position.set(laneX, 0.95, -52);
       this.scene.add(mesh);
-      this.pickups.push({ mesh, kind: isBattery ? 'battery' : 'coin', x: laneX, z: -46 });
-    } else {
-      // Wooden Hostel Stool obstacle to steer around
-      const g = new THREE.Group();
-      const seat = new THREE.Mesh(this.stoolSeatGeo, this.stoolSeatMat);
-      seat.position.y = 0.65;
-      const base = new THREE.Mesh(this.stoolBaseGeo, this.stoolBaseMat);
-      base.position.y = 0.3;
-      g.add(seat, base);
-      g.position.set(laneX, 0, -46);
-      this.scene.add(g);
-      this.obstacles.push({ mesh: g, x: laneX, z: -46, halfW: 0.62 });
+      this.pickups.push({ mesh, kind: isBattery ? 'battery' : 'coin', x: laneX, z: -52 });
+      return;
     }
+
+    // Varied Road Obstacles (all jumpable when jumpY >= 0.72!)
+    const g = new THREE.Group();
+    const variant = Math.random();
+    let halfW = 0.52;
+    let jumpClearY = 0.72;
+    if (variant < 0.38) {
+      // Street Traffic Cone
+      const base = new THREE.Mesh(this.coneBaseGeo, this.darkSlateMat);
+      base.position.y = 0.05;
+      const cone = new THREE.Mesh(this.coneGeo, this.coneMat);
+      cone.position.y = 0.48;
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.16, 12), this.coneStripeMat);
+      stripe.position.y = 0.5;
+      g.add(base, cone, stripe);
+      halfW = 0.42;
+      jumpClearY = 0.68;
+    } else if (variant < 0.72) {
+      // Wooden Hostel Bench / Stool
+      const seat = new THREE.Mesh(this.stoolSeatGeo, this.woodMat);
+      seat.position.y = 0.68;
+      for (const lx of [-0.42, 0.42]) {
+        const leg = new THREE.Mesh(this.stoolLegGeo, this.darkSlateMat);
+        leg.position.set(lx, 0.32, 0);
+        g.add(leg);
+      }
+      g.add(seat);
+      halfW = 0.58;
+      jumpClearY = 0.66;
+    } else {
+      // Wooden Supply Crate
+      const crate = new THREE.Mesh(this.crateGeo, this.crateMat);
+      crate.position.y = 0.39;
+      g.add(crate);
+      halfW = 0.48;
+      jumpClearY = 0.7;
+    }
+
+    g.position.set(laneX, 0, -52);
+    this.scene.add(g);
+    this.obstacles.push({ mesh: g, x: laneX, z: -52, halfW, jumpClearY });
   }
 
   private spawnSparks(x: number, y: number, z: number, color: number, count: number): void {
     const mat =
-      color === 0xf472b6 ? this.sparkMatPink : color === 0xfbbf24 ? this.sparkMatGold : this.sparkMatBlue;
+      color === 0xf472b6
+        ? this.sparkMatPink
+        : color === 0xfbbf24
+          ? this.sparkMatGold
+          : color === 0xfb7185
+            ? this.sparkMatRed
+            : this.sparkMatBlue;
     for (let i = 0; i < count; i++) {
-      if (this.sparks.length > 60) {
+      if (this.sparks.length > 65) {
         const old = this.sparks.shift();
         if (old) this.scene.remove(old.mesh);
       }
@@ -882,9 +1393,9 @@ export class Runner3DEngine {
       this.scene.add(m);
       this.sparks.push({
         mesh: m,
-        vx: (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 8.5,
         vy: 2 + Math.random() * 6,
-        vz: (Math.random() - 0.5) * 8,
+        vz: (Math.random() - 0.5) * 8.5,
         life: 0.42,
         maxLife: 0.42,
       });
@@ -902,6 +1413,8 @@ export class Runner3DEngine {
 
     if (this.phase === 'playing') {
       this.updateSimulation(dt);
+    } else if (this.phase === 'menu') {
+      this.updateMenuShowcase(dt);
     }
 
     if (this.renderer) {
@@ -910,80 +1423,181 @@ export class Runner3DEngine {
     this.rafId = requestAnimationFrame(this.loop);
   };
 
+  /** Renders live calm 3/4 showcase on the Menu when the 3D game tab is active! */
+  private updateMenuShowcase(dt: number): void {
+    this.scrollEnvironment(dt, 4.2);
+    this.heroRig.group.position.set(0, 0, 0.2);
+    this.heroRig.group.rotation.set(0, 0.28 + Math.sin(this.elapsedSec * 0.45) * 0.14, 0);
+    this.heroRig.group.visible = true;
+    this.lockRingMesh.visible = false;
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
+
+    this.heroRig.updatePose(dt, {
+      mode: 'idle',
+      elapsedSec: this.elapsedSec,
+      jumpY: 0,
+      jumpVelY: 0,
+      lateralLean: 0,
+      swingProgress: 0,
+      shootRecoil: 0,
+      aimYaw: 0,
+      aimPitch: 0,
+      shockwaveReady: false,
+    });
+
+    const camDrift = Math.sin(this.elapsedSec * 0.5) * 0.35;
+    this.camera.position.set(1.5 + camDrift, 2.05, 4.65);
+    this.camera.lookAt(0, 1.32, -1.8);
+  }
+
+  private scrollEnvironment(dt: number, speed: number): void {
+    if (this.textures?.roadMap) {
+      this.textures.roadMap.offset.y -= (speed * dt * 14) / 120;
+    }
+    if (this.textures?.sidewalkMap) {
+      this.textures.sidewalkMap.offset.y -= (speed * dt * 22) / 120;
+    }
+    for (const s of this.trackStripes) {
+      s.position.z += speed * dt;
+      if (s.position.z > 8) s.position.z -= 108;
+    }
+    for (const c of this.curbstones) {
+      c.position.z += speed * dt;
+      if (c.position.z > 10) c.position.z -= 115.2;
+    }
+    for (const p of this.pillars) {
+      p.position.z += speed * dt;
+      if (p.position.z > 12) p.position.z -= 112;
+    }
+    for (const b of this.buildings) {
+      b.position.z += speed * dt;
+      if (b.position.z > 14) b.position.z -= 110;
+    }
+    for (const a of this.overheadArches) {
+      a.position.z += speed * dt;
+      if (a.position.z > 12) a.position.z -= 108;
+    }
+    for (const t of this.trees) {
+      t.position.z += speed * dt;
+      if (t.position.z > 12) t.position.z -= 112;
+    }
+    if (this.weatherPoints.visible) {
+      const posAttr = this.weatherPoints.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const dy = this.weatherMode === 'rain' ? -24 * dt : 2.6 * dt;
+      const dz = speed * 0.85 * dt;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i + 1] += dy;
+        arr[i + 2] += dz;
+        if (this.weatherMode === 'rain' && arr[i + 1] < 0) arr[i + 1] = 11.5;
+        if (this.weatherMode === 'embers' && arr[i + 1] > 11.5) arr[i + 1] = 0.4;
+        if (arr[i + 2] > 7) arr[i + 2] = -46;
+      }
+      posAttr.needsUpdate = true;
+    }
+  }
+
   private updateSimulation(dt: number): void {
-    // Steering & runner stride animation
+    // Steering & jump physics
     const keyDir = (this.keysHeld.right ? 1 : 0) - (this.keysHeld.left ? 1 : 0);
     if (keyDir !== 0) {
-      this.targetX = Math.max(-3.1, Math.min(3.1, this.targetX + keyDir * 7.5 * dt));
+      this.targetX = THREE.MathUtils.clamp(this.targetX + keyDir * 7.8 * dt, -3.2, 3.2);
     }
     const prevX = this.playerX;
     this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * 12);
-    const lean = Math.max(-0.28, Math.min(0.28, -(this.playerX - prevX) * 2.5));
+    const lean = THREE.MathUtils.clamp(-(this.playerX - prevX) * 2.4, -0.28, 0.28);
 
-    this.runnerGroup.position.x = this.playerX;
-    this.runnerGroup.rotation.z = lean;
-
-    const stride = this.elapsedSec * 12;
-    this.legL.rotation.x = Math.sin(stride) * 0.72;
-    this.legR.rotation.x = -Math.sin(stride) * 0.72;
-    this.armL.rotation.x = -Math.sin(stride) * 0.55;
-    if (this.capeMesh) {
-      this.capeMesh.rotation.x = 0.25 + Math.sin(stride * 1.4) * 0.14;
+    if (this.jumpY > 0 || this.jumpVelY > 0) {
+      this.jumpY += this.jumpVelY * dt;
+      this.jumpVelY -= 29 * dt;
+      if (this.jumpY <= 0) {
+        this.jumpY = 0;
+        this.jumpVelY = 0;
+      }
     }
 
-    // Electric Bat swing & slash ring animation
+    // Weapons cooldowns & reload
+    if (this.shootCooldown > 0) this.shootCooldown = Math.max(0, this.shootCooldown - dt);
+    if (this.shootRecoil > 0) this.shootRecoil = Math.max(0, this.shootRecoil - dt * 6.5);
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
+
+    if (this.reloadTimer > 0) {
+      this.reloadTimer = Math.max(0, this.reloadTimer - dt);
+      if (this.reloadTimer === 0) {
+        this.blasterAmmo =
+          this.mode === 'endless' ? MAX_CLIP_AMMO : Math.min(MAX_CLIP_AMMO, this.bulletsRemaining);
+        audioEngine.playReloadClick(true);
+      }
+    }
+
+    let swingProgress = 0;
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
-      const p = 1 - this.swingTimer / 0.26;
-      this.batPivot.rotation.y = -Math.PI * 0.65 + p * Math.PI * 1.45;
-      this.batPivot.rotation.x = Math.sin(p * Math.PI) * 0.4;
-      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(p * Math.PI) * 0.9;
-      this.slashArcMesh.rotation.z = p * Math.PI * 2;
-    } else {
-      this.batPivot.rotation.y = Math.sin(stride) * 0.12;
-      this.batPivot.rotation.x = 0;
-      this.batGlowLight.intensity = this.shockwaveCharge >= 100 ? 3.5 : 1.5;
-      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+      swingProgress = 1 - this.swingTimer / 0.26;
     }
 
     if (this.shockwaveExpand > 0) {
-      this.shockwaveExpand += dt * 18;
-      this.targetRingMesh.scale.setScalar(this.shockwaveExpand);
-      (this.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - this.shockwaveExpand / 11);
-      if (this.shockwaveExpand > 11) {
+      this.shockwaveExpand += dt * 19;
+      this.heroRig.targetRingMesh.scale.setScalar(this.shockwaveExpand);
+      (this.heroRig.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
+        0,
+        1 - this.shockwaveExpand / 12
+      );
+      if (this.shockwaveExpand > 12) {
         this.shockwaveExpand = 0;
-        (this.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+        (this.heroRig.targetRingMesh.material as THREE.MeshBasicMaterial).opacity = 0;
       }
     }
 
     if (this.hurtFlashTimer > 0) {
       this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
-      this.runnerGroup.visible = Math.floor(this.hurtFlashTimer * 18) % 2 === 0;
+      this.heroRig.group.visible = Math.floor(this.hurtFlashTimer * 18) % 2 === 0;
     } else {
-      this.runnerGroup.visible = true;
+      this.heroRig.group.visible = true;
     }
+
+    // Apply Transform & Articulated Skeletal Pose
+    this.heroRig.group.position.set(this.playerX, 0, 0);
+    this.heroRig.group.rotation.set(0, 0, lean);
+    this.heroRig.updatePose(dt, {
+      mode: this.jumpY > 0.05 ? 'jump' : 'sprint',
+      elapsedSec: this.elapsedSec,
+      jumpY: this.jumpY,
+      jumpVelY: this.jumpVelY,
+      lateralLean: lean,
+      swingProgress,
+      shootRecoil: this.shootRecoil,
+      aimYaw: this.aimYaw,
+      aimPitch: this.aimPitch,
+      shockwaveReady: this.shockwaveCharge >= 100,
+    });
 
     // Camera chase
-    const bob = Math.abs(Math.sin(stride)) * 0.08;
-    this.camera.position.set(this.playerX * 0.55, 3.6 + bob, 5.9);
-    this.camera.lookAt(this.playerX * 0.35, 1.35, -9);
+    const strideBob = this.jumpY > 0.05 ? 0 : Math.abs(Math.sin(this.elapsedSec * 13.5)) * 0.065;
+    this.camera.position.set(this.playerX * 0.52, 3.6 + strideBob + this.jumpY * 0.42, 6.1);
+    this.camera.lookAt(this.playerX * 0.34, 1.38 + this.jumpY * 0.22, -12);
 
-    // Scroll floor stripes & pillars
-    for (const s of this.trackStripes) {
-      s.position.z += this.runSpeed * dt;
-      if (s.position.z > 8) s.position.z -= 96;
-    }
-    for (const p of this.pillars) {
-      p.position.z += this.runSpeed * dt;
-      if (p.position.z > 10) p.position.z -= 100;
+    this.scrollEnvironment(dt, this.runSpeed);
+
+    // Boss Spawn Gate for Milestone Runs (Run 5 & Run 10)
+    if (
+      this.mode === 'campaign' &&
+      this.level.isBossLevel &&
+      !this.bossSpawned &&
+      this.kills >= Math.floor(this.level.targetKills * 0.65)
+    ) {
+      this.bossSpawned = true;
+      this.spawnBug(true);
+      audioEngine.playMeme('memeYehKyaHai', true);
     }
 
-    // Spawners
+    // Regular Mosquitoes & Props Spawners (all approach cleanly downrange!)
     this.spawnBugTimer -= dt;
     if (this.spawnBugTimer <= 0 && this.bugs.length < this.level.maxConcurrent) {
-      this.spawnBugTimer = Math.max(0.45, (this.level.spawnIntervalMs / 1000) * 0.85);
-      this.spawnBug(Math.random() < 0.32);
+      this.spawnBugTimer = Math.max(0.42, (this.level.spawnIntervalMs / 1000) * 0.82);
+      this.spawnBug();
     }
 
     this.spawnPropTimer -= dt;
@@ -992,8 +1606,48 @@ export class Runner3DEngine {
       this.spawnProp();
     }
 
+    // Update Plasma Bolts & Strict Straight-Line 3D Collision (no magnet curving)
+    const prevBoltPos = new THREE.Vector3();
+    const boltSegment = new THREE.Line3();
+    const bugCenter = new THREE.Vector3();
+    const closestPt = new THREE.Vector3();
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const bolt = this.bolts[i];
+      bolt.life -= dt;
+      prevBoltPos.copy(bolt.pos);
+      bolt.pos.addScaledVector(bolt.vel, dt);
+      bolt.mesh.position.copy(bolt.pos);
+      boltSegment.set(prevBoltPos, bolt.pos);
+
+      let consumed = false;
+      for (const b of this.bugs) {
+        if (b.knockedOut) continue;
+        const bobY = b.y + Math.sin(b.bobPhase) * 0.14;
+        bugCenter.set(b.x, bobY, b.z);
+        boltSegment.closestPointToPoint(bugCenter, true, closestPt);
+        const hitSq = (b.hitRadius * 0.92) ** 2;
+        if (closestPt.distanceToSquared(bugCenter) <= hitSq) {
+          consumed = true;
+          this.hitAttacks += 1;
+          this.damageBug(b, 1, true);
+          nativeBridge.haptic('hit');
+          this.emitHud();
+          if (this.mode === 'campaign' && this.kills >= this.level.targetKills && !this.bossBug) {
+            this.triggerWin();
+            return;
+          }
+          break;
+        }
+      }
+
+      if (consumed || bolt.life <= 0 || bolt.pos.z < -68) {
+        this.scene.remove(bolt.mesh);
+        this.bolts.splice(i, 1);
+      }
+    }
+
     // Update Mosquitoes
-    let chaserDanger = false;
+    const chaserDanger = false;
     let singersActive = false;
     for (let i = this.bugs.length - 1; i >= 0; i--) {
       const b = this.bugs[i];
@@ -1004,8 +1658,9 @@ export class Runner3DEngine {
       if (b.knockedOut) {
         b.koLife -= dt;
         b.mesh.position.y += b.koVelY * dt;
-        b.mesh.position.z += b.koVelZ * dt;
-        b.mesh.rotation.z += 16 * dt;
+        b.mesh.rotation.z += 18 * dt;
+        const shrink = Math.max(0.05, b.koLife / 0.22);
+        b.mesh.scale.setScalar(shrink);
         if (b.koLife <= 0) {
           this.scene.remove(b.mesh);
           this.bugs.splice(i, 1);
@@ -1015,25 +1670,22 @@ export class Runner3DEngine {
 
       if (b.kind === 'singer') singersActive = true;
 
-      if (b.isChaser) {
-        b.x += (this.playerX - b.x) * Math.min(1, dt * 1.4);
-        b.z += b.vz * dt;
-        if (b.z < 2.2 && b.z >= -0.2) chaserDanger = true;
-        if (b.z <= 0.35 && b.z >= -0.4 && Math.abs(b.x - this.playerX) < 1.1) {
-          this.takeDamage();
-          this.scene.remove(b.mesh);
-          this.bugs.splice(i, 1);
-          continue;
-        }
-        if (b.z < -8) {
-          this.scene.remove(b.mesh);
-          this.bugs.splice(i, 1);
-          continue;
+      if (b.kind === 'boss') {
+        b.x = Math.sin(this.elapsedSec * 1.45) * 2.85;
+        b.z = THREE.MathUtils.lerp(b.z, -14.5, dt * 1.6);
+        b.y = 2.0 + Math.sin(this.elapsedSec * 2.4) * 0.35;
+        b.attackTimer -= dt;
+        if (b.attackTimer <= 0) {
+          b.attackTimer = 1.85;
+          const ring = new THREE.Mesh(this.sonicRingGeo, this.sonicRingMat);
+          ring.position.set(b.x, 1.05, b.z + 0.8);
+          this.scene.add(ring);
+          this.ringHazards.push({ mesh: ring, x: b.x, y: 1.05, z: b.z + 0.8, vz: this.runSpeed * 1.08 });
         }
       } else {
         b.x += Math.sin(b.bobPhase * 0.6) * 2.2 * dt;
         b.z += b.vz * dt;
-        if (b.z >= 0 && b.z <= 0.9 && Math.abs(b.x - this.playerX) < 0.95) {
+        if (b.z >= 0 && b.z <= 0.9 && Math.abs(b.x - this.playerX) < 0.9 && this.jumpY < 0.85) {
           this.takeDamage();
           this.scene.remove(b.mesh);
           this.bugs.splice(i, 1);
@@ -1046,7 +1698,25 @@ export class Runner3DEngine {
         }
       }
 
-      b.mesh.position.set(b.x, b.y + Math.sin(b.bobPhase) * 0.16, b.z);
+      b.mesh.position.set(b.x, b.y + Math.sin(b.bobPhase) * 0.14, b.z);
+    }
+
+    // Update Boss Sonic Rings
+    for (let i = this.ringHazards.length - 1; i >= 0; i--) {
+      const r = this.ringHazards[i];
+      r.z += r.vz * dt;
+      r.mesh.position.z = r.z;
+      r.mesh.rotation.z += 5 * dt;
+      if (Math.abs(r.z) < 0.65 && Math.abs(r.x - this.playerX) < 0.85 && this.jumpY < 0.72) {
+        this.takeDamage();
+        this.scene.remove(r.mesh);
+        this.ringHazards.splice(i, 1);
+        continue;
+      }
+      if (r.z > 7) {
+        this.scene.remove(r.mesh);
+        this.ringHazards.splice(i, 1);
+      }
     }
 
     // Update Pickups
@@ -1055,9 +1725,15 @@ export class Runner3DEngine {
       p.z += this.runSpeed * dt;
       p.mesh.position.z = p.z;
       p.mesh.rotation.y += 4 * dt;
-      if (Math.abs(p.z) < 0.95 && Math.abs(p.x - this.playerX) < 1.05) {
+      if (Math.abs(p.z) < 0.95 && Math.abs(p.x - this.playerX) < 1.1) {
         if (p.kind === 'battery') {
           this.shockwaveCharge = Math.min(100, this.shockwaveCharge + 35);
+          if (this.mode === 'campaign') {
+            this.bulletsRemaining = Math.min(this.level.bulletBudget + 6, this.bulletsRemaining + 5);
+          }
+          this.blasterAmmo =
+            this.mode === 'endless' ? MAX_CLIP_AMMO : Math.min(MAX_CLIP_AMMO, this.bulletsRemaining);
+          this.reloadTimer = 0;
           audioEngine.playPowerUp('racket');
           this.spawnSparks(p.x, 1.0, 0, 0x38bdf8, 8);
         } else {
@@ -1076,12 +1752,17 @@ export class Runner3DEngine {
       }
     }
 
-    // Update Obstacles
+    // Update Obstacles (Jump height cleanly clears them!)
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const o = this.obstacles[i];
       o.z += this.runSpeed * dt;
       o.mesh.position.z = o.z;
-      if (Math.abs(o.z) < 0.7 && Math.abs(o.x - this.playerX) < o.halfW + 0.35 && this.hurtFlashTimer <= 0) {
+      if (
+        Math.abs(o.z) < 0.72 &&
+        Math.abs(o.x - this.playerX) < o.halfW + 0.34 &&
+        this.jumpY < o.jumpClearY &&
+        this.hurtFlashTimer <= 0
+      ) {
         this.takeDamage();
         this.scene.remove(o.mesh);
         this.obstacles.splice(i, 1);
@@ -1092,6 +1773,81 @@ export class Runner3DEngine {
         this.obstacles.splice(i, 1);
       }
     }
+
+    // Check Bat Strike Zone & update yellow range indicator around Hero
+    let hasBatTarget = false;
+    for (const b of this.bugs) {
+      if (!b.knockedOut && b.z >= -6.5 && b.z <= 2.6 && Math.abs(b.x - this.playerX) <= 3.35) {
+        hasBatTarget = true;
+        break;
+      }
+    }
+    if (!hasBatTarget) {
+      for (const r of this.ringHazards) {
+        if (r.z >= -6.5 && r.z <= 2.6 && Math.abs(r.x - this.playerX) <= 3.35) {
+          hasBatTarget = true;
+          break;
+        }
+      }
+    }
+    this.batInRange = hasBatTarget;
+    this.batStrikeRingMesh.visible = true;
+    this.batStrikeRingMesh.position.set(this.playerX, 0.04, 0);
+    (this.batStrikeRingMesh.material as THREE.MeshBasicMaterial).opacity =
+      hasBatTarget || this.shockwaveCharge >= 100 ? 0.55 + Math.sin(this.elapsedSec * 14) * 0.2 : 0.14;
+
+    // Strict Aiming: crosshair stays anchored to mouse cursor (or runner lane forward sight) and ONLY locks when directly over a mosquito!
+    const aimNdc = new THREE.Vector2();
+    this.getActiveAimNdc(aimNdc);
+    this.lockedBug = this.pickMosquitoAtNdc(aimNdc.x, aimNdc.y);
+
+    const muzzlePos = new THREE.Vector3();
+    this.heroRig.getMuzzleWorldPosition(muzzlePos);
+    const aimEnd = new THREE.Vector3();
+
+    if (this.lockedBug && !this.lockedBug.knockedOut) {
+      const bobY = this.lockedBug.y + Math.sin(this.lockedBug.bobPhase) * 0.14;
+      aimEnd.set(this.lockedBug.x, bobY, this.lockedBug.z);
+      this.lockRingMesh.visible = true;
+      this.lockRingMesh.position.copy(aimEnd);
+      this.lockRingMesh.scale.setScalar(
+        (this.lockedBug.kind === 'boss' ? 2.1 : 0.96) * (1 + Math.sin(this.elapsedSec * 12) * 0.08)
+      );
+      (this.lockRingMesh.material as THREE.MeshBasicMaterial).color.setHex(
+        this.lockedBug.z >= -6.5 ? 0xfacc15 : 0x38bdf8
+      );
+      this.callbacks.onReticleUpdate?.({
+        xPct: (aimNdc.x * 0.5 + 0.5) * 100,
+        yPct: (-aimNdc.y * 0.5 + 0.5) * 100,
+        locked: true,
+        visible: true,
+      });
+    } else {
+      this.lockRingMesh.visible = false;
+      this.raycaster.setFromCamera(aimNdc, this.camera);
+      aimEnd.copy(this.raycaster.ray.origin).addScaledVector(this.raycaster.ray.direction, 26);
+      aimEnd.y = Math.max(0.65, aimEnd.y);
+      this.callbacks.onReticleUpdate?.({
+        xPct: (aimNdc.x * 0.5 + 0.5) * 100,
+        yPct: (-aimNdc.y * 0.5 + 0.5) * 100,
+        locked: false,
+        visible: true,
+      });
+    }
+
+    // Update Hero Blaster Arm Aim + 3D Laser Sight Line in real time
+    const aimDir = aimEnd.clone().sub(muzzlePos).normalize();
+    this.aimYaw = THREE.MathUtils.clamp(-Math.atan2(aimDir.x, -aimDir.z), -0.75, 0.75);
+    this.aimPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(aimDir.y, -0.5, 0.7)) * 0.85, -0.35, 0.65);
+
+    this.aimLaserLine.visible = true;
+    const posAttr = this.aimLaserLine.geometry.attributes.position as THREE.BufferAttribute;
+    posAttr.setXYZ(0, muzzlePos.x, muzzlePos.y, muzzlePos.z);
+    posAttr.setXYZ(1, aimEnd.x, aimEnd.y, aimEnd.z);
+    posAttr.needsUpdate = true;
+    const laserMat = this.aimLaserLine.material as THREE.LineBasicMaterial;
+    laserMat.color.setHex(this.shockwaveCharge >= 100 ? 0xfde047 : this.lockedBug ? 0x38bdf8 : 0x7dd3fc);
+    laserMat.opacity = this.lockedBug ? 0.72 : 0.32;
 
     // Update Sparks
     for (let i = this.sparks.length - 1; i >= 0; i--) {
@@ -1139,19 +1895,31 @@ export class Runner3DEngine {
     this.phase = 'level_clear';
     this.pointerDown = false;
     this.keysHeld = { left: false, right: false };
-    this.runnerGroup.visible = true;
+    this.heroRig.group.visible = true;
+    this.lockRingMesh.visible = false;
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
     audioEngine.stopBuzz();
     audioEngine.playLevelClear();
     nativeBridge.haptic('clear');
-    const acc = this.totalSwings > 0 ? Math.min(100, Math.round((this.hitSwings / this.totalSwings) * 100)) : 100;
+    const acc = this.totalAttacks > 0 ? Math.min(100, Math.round((this.hitAttacks / this.totalAttacks) * 100)) : 100;
     if (acc >= 85) {
       this.unlockBadge('sharpshooter');
     }
     const heartRatio = this.hearts / this.maxHearts;
     const stars = heartRatio >= 0.75 ? 3 : heartRatio >= 0.45 ? 2 : 1;
-    const rank = computeWinningRank(acc, Math.max(0, this.level.bulletBudget - this.totalSwings), this.level.bulletBudget, this.hearts, this.maxHearts);
+    const bulletsLeft = this.mode === 'campaign' ? this.bulletsRemaining : this.level.bulletBudget;
+    const rank = computeWinningRank(
+      acc,
+      bulletsLeft,
+      this.level.bulletBudget,
+      this.hearts,
+      this.maxHearts
+    );
     const coins = computeCampaignCoins(this.kills, stars, RANK_META[rank].bonusCoins);
     storage.recordRunnerWin(this.level.id, this.score, stars, this.kills, acc, rank);
+    telemetry.log('level_clear', { game: 'runner', levelId: this.level.id, score: this.score, rank });
 
     this.callbacks.onPhaseChange('level_clear', {
       mode: 'campaign',
@@ -1166,7 +1934,7 @@ export class Runner3DEngine {
       stars,
       rank,
       rankTitle: RANK_META[rank].title,
-      bulletsLeft: Math.max(0, this.level.bulletBudget - this.totalSwings),
+      bulletsLeft,
       totalBullets: this.level.bulletBudget,
       coinsEarned: coins,
       revivedUsed: this.revivedUsed,
@@ -1177,16 +1945,21 @@ export class Runner3DEngine {
     this.phase = 'game_over';
     this.pointerDown = false;
     this.keysHeld = { left: false, right: false };
-    this.runnerGroup.visible = true;
+    this.heroRig.group.visible = true;
+    this.lockRingMesh.visible = false;
+    this.batStrikeRingMesh.visible = false;
+    this.aimLaserLine.visible = false;
+    this.callbacks.onReticleUpdate?.({ xPct: 50, yPct: 50, locked: false, visible: false });
     audioEngine.stopBuzz();
     audioEngine.playGameOverAlarm();
-    const acc = this.totalSwings > 0 ? Math.min(100, Math.round((this.hitSwings / this.totalSwings) * 100)) : 0;
+    const acc = this.totalAttacks > 0 ? Math.min(100, Math.round((this.hitAttacks / this.totalAttacks) * 100)) : 0;
     const remaining = this.mode === 'campaign' ? Math.max(1, this.level.targetKills - this.kills) : 0;
     if (this.mode === 'endless') {
       storage.recordRunnerEndless(this.score, this.kills, acc);
     } else {
       storage.consumeStaminaOnLoss(this.level.id, acc);
     }
+    telemetry.log('level_fail', { game: 'runner', levelId: this.level.id, remaining });
     this.callbacks.onPhaseChange('game_over', {
       mode: this.mode,
       playStyle: 'runner3d',
@@ -1206,16 +1979,23 @@ export class Runner3DEngine {
 
   private emitHud(chaserDanger = false): void {
     const t = getStrings(storage.getLang());
-    const hint = chaserDanger
-      ? '⚠️ CHASERS BEHIND YOU — TAP SWING BAT!'
-      : this.shockwaveCharge >= 100
-        ? '⚡ SHOCKWAVE READY! TAP TO BLAST ALL!'
-        : t.nightTwists[this.level.id] ?? this.level.twistLabel;
+    const hint = this.bossBug
+      ? '👑 BOSS AHEAD — SHOOT & BAT SONIC RINGS!'
+      : this.mode === 'campaign' && this.bulletsRemaining <= 0
+        ? '🔫 0 BULLETS — USE ⚡ BAT OR GRAB ORBS!'
+        : this.shockwaveCharge >= 100
+          ? '💥 SHOCKWAVE 100% — HIT ⚡ BAT!'
+          : this.batInRange
+            ? '⚡ CLOSE SWARM — HIT BAT FOR 2X CHARGE!'
+            : '';
     this.callbacks.onHudUpdate({
       mode: this.mode,
       playStyle: 'runner3d',
       shockwavePct: Math.round(this.shockwaveCharge),
-      chaserAlert: chaserDanger,
+      chaserAlert: chaserDanger || Boolean(this.bossBug) || (this.mode === 'campaign' && this.bulletsRemaining <= 0),
+      batInRange: this.batInRange,
+      blasterAmmo: this.blasterAmmo,
+      blasterMaxAmmo: MAX_CLIP_AMMO,
       levelId: this.level.id,
       levelName: t.nightNames[this.level.id] ?? this.level.name,
       score: this.score,
@@ -1224,13 +2004,13 @@ export class Runner3DEngine {
       maxHearts: this.maxHearts,
       kills: this.kills,
       targetKills: this.level.targetKills,
-      ammo: Math.round(this.shockwaveCharge / 17),
-      maxAmmo: 6,
-      bulletsRemaining: Math.max(0, this.level.bulletBudget - this.totalSwings),
+      ammo: this.blasterAmmo,
+      maxAmmo: MAX_CLIP_AMMO,
+      bulletsRemaining: this.bulletsRemaining,
       totalBullets: this.level.bulletBudget,
-      reloadMs: 0,
-      bossActive: false,
-      bossHpRatio: 0,
+      reloadMs: Math.round(this.reloadTimer * 1000),
+      bossActive: Boolean(this.bossBug),
+      bossHpRatio: this.bossBug ? Math.max(0, this.bossBug.hp / this.bossBug.maxHp) : 0,
       racketMs: this.shockwaveCharge >= 100 ? POWER_UP_META.racket.durationMs : 0,
       coilMs: 0,
       scoreMultiplier: this.scoreMultiplier,

@@ -61,7 +61,8 @@
         </div>
 
         <nav class="top-nav-pills" aria-label="Quick Actions">
-          <button id="top-nights-btn" class="nav-chip" type="button">Nights</button>
+          <button id="top-hub-btn" class="nav-chip" type="button">🏠 Apps</button>
+          <button id="top-nights-btn" class="nav-chip" type="button">Stages</button>
           <button id="top-endless-btn" class="nav-chip" type="button">Endless</button>
           <button id="top-guide-btn" class="nav-chip" type="button">Field Guide</button>
           <button id="top-badges-btn" class="nav-chip" type="button">Trophies</button>
@@ -81,6 +82,8 @@
         <main id="stage-frame">
           <canvas id="game-canvas"></canvas>
           <canvas id="runner-canvas" class="hidden"></canvas>
+          <canvas id="hunt-canvas" class="hidden"></canvas>
+          <div id="runner-crosshair" class="runner-crosshair hidden" aria-hidden="true"></div>
           <div id="ui-overlay"></div>
           <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite"></div>
         </main>
@@ -88,12 +91,14 @@
 
       <footer id="desktop-bottombar" class="desktop-bar desktop-footer">
         <div class="controls-strip">
-          <span><kbd>Mouse</kbd> / <kbd>A</kbd><kbd>D</kbd> Aim or 3D Steer</span>
-          <span><kbd>Click</kbd> / <kbd>Space</kbd> Shoot or ⚡ Bat Swing</span>
-          <span><kbd>R</kbd> Reload</span>
-          <span><kbd>P</kbd> Pause</span>
-          <span><kbd>M</kbd> Sound</span>
-          <span><kbd>F</kbd> Fullscreen</span>
+          <span class="shortcut-hint"><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Steer · <kbd>Mouse</kbd> Aim</span>
+          <button class="shortcut-btn" data-shortcut="shoot" type="button"><kbd>Click</kbd> / <kbd>J</kbd> 🔫 Shoot</button>
+          <button class="shortcut-btn" data-shortcut="aim" type="button"><kbd>V</kbd> 🎯 Scope</button>
+          <button class="shortcut-btn" data-shortcut="jump" type="button"><kbd>W</kbd> / <kbd>↑</kbd> ⬆️ Jump</button>
+          <button class="shortcut-btn" data-shortcut="bat" type="button"><kbd>Space</kbd> / <kbd>E</kbd> ⚡ Bat</button>
+          <button class="shortcut-btn" data-shortcut="reload" type="button"><kbd>R</kbd> 🔄 Reload</button>
+          <button class="shortcut-btn" data-shortcut="pause" type="button"><kbd>P</kbd> ⏸ Pause</button>
+          <button class="shortcut-btn" data-shortcut="mute" type="button"><kbd>M</kbd> 🔊 Sound</button>
         </div>
         <div class="footer-links">
           <a href="./guide.html">Manual</a>

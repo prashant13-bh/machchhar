@@ -1,5 +1,6 @@
 import './style.css';
 import { GameEngine } from './engine/GameEngine';
+import { Hunt3DEngine } from './engine/Hunt3DEngine';
 import { Runner3DEngine } from './engine/Runner3DEngine';
 import { adManager } from './services/AdManager';
 import { audioEngine } from './services/AudioEngine';
@@ -56,6 +57,7 @@ async function bootstrap(): Promise<void> {
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const runnerCanvas = document.getElementById('runner-canvas') as HTMLCanvasElement | null;
+  const huntCanvas = document.getElementById('hunt-canvas') as HTMLCanvasElement | null;
   const overlay = document.getElementById('ui-overlay');
 
   if (!canvas || !overlay) {
@@ -65,6 +67,7 @@ async function bootstrap(): Promise<void> {
   let ui!: UIController;
   let engine!: GameEngine;
   let runner3d: Runner3DEngine | undefined;
+  let hunt3d: Hunt3DEngine | undefined;
 
   await runBootLoader(async (setProgress) => {
     await audioEngine.preloadAssets((ratio) => {
@@ -79,20 +82,26 @@ async function bootstrap(): Promise<void> {
       onHudUpdate: (hud: Parameters<UIController['updateHud']>[0]) => ui.updateHud(hud),
       onAchievementUnlock: (badge: Parameters<UIController['showAchievementToast']>[0]) =>
         ui.showAchievementToast(badge),
+      onReticleUpdate: (reticle: Parameters<UIController['updateRunnerReticle']>[0]) =>
+        ui.updateRunnerReticle(reticle),
     };
 
     engine = new GameEngine(canvas, callbacks);
     if (runnerCanvas) {
       runner3d = new Runner3DEngine(runnerCanvas, callbacks);
     }
+    if (huntCanvas) {
+      hunt3d = new Hunt3DEngine(huntCanvas, callbacks);
+    }
 
-    ui = new UIController(overlay, engine, runner3d);
+    ui = new UIController(overlay, engine, runner3d, hunt3d);
 
     const stage = document.getElementById('stage-frame');
     if (stage && typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => {
         engine.resize();
         runner3d?.resize();
+        hunt3d?.resize();
       }).observe(stage);
     }
   });
@@ -107,12 +116,20 @@ async function bootstrap(): Promise<void> {
       if (runner3d && runner3d.getPhase() === 'playing') {
         runner3d.pause();
       }
+      if (hunt3d && hunt3d.getPhase() === 'playing') {
+        hunt3d.pause();
+      }
       engine.setSuspended(true);
       runner3d?.setSuspended(true);
+      hunt3d?.setSuspended(true);
     } else {
-      const is3d = document.body.classList.contains('mode-3d');
-      engine.setSuspended(is3d);
+      const isHunt = document.body.classList.contains('mode-hunt');
+      const is3d =
+        !isHunt &&
+        (document.body.classList.contains('mode-3d') || document.body.classList.contains('showcase-3d'));
+      engine.setSuspended(isHunt || is3d);
       runner3d?.setSuspended(!is3d);
+      hunt3d?.setSuspended(!isHunt);
     }
   });
 }

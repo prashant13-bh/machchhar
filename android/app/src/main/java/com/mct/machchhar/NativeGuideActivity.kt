@@ -13,9 +13,11 @@ class NativeGuideActivity : AppCompatActivity() {
         setContentView(R.layout.activity_native_guide)
 
         WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = 0xFF090E1E.toInt()
+        window.navigationBarColor = 0xFF090E1E.toInt()
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
         findViewById<Button>(R.id.btnBackGuide).setOnClickListener { finish() }

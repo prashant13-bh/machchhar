@@ -8,8 +8,10 @@ export interface LocalizedStrings {
   brandTagline: string;
   gameSleeperTab: string;
   gameRunnerTab: string;
+  gameHuntTab: string;
   playNightPrefix: string;
   playRunnerPrefix: string;
+  playHuntPrefix: string;
   play3dChaseBtn: string;
   chooseRunnerHero: string;
   bulletsBadgeSuffix: string;
@@ -55,9 +57,11 @@ const STRINGS: Record<GameLang, LocalizedStrings> = {
     brandTitle: 'Machchhar',
     brandTagline: 'RAAT KA DAAKU',
     gameSleeperTab: '😴 Sleep Watch',
-    gameRunnerTab: '⚡ 3D Run & Bat',
+    gameRunnerTab: '🔫 3D Run & Shoot',
+    gameHuntTab: '🏠 3D Home & City',
     playNightPrefix: '▶ PLAY NIGHT',
-    playRunnerPrefix: '⚡ START 3D RUN',
+    playRunnerPrefix: '▶ START 3D RUN',
+    playHuntPrefix: '▶ START 3D HUNT',
     play3dChaseBtn: '⚡ 3D BAT CHASE',
     chooseRunnerHero: 'CHOOSE YOUR 3D HERO',
     bulletsBadgeSuffix: 'PAR SHOTS',
@@ -110,10 +114,12 @@ const STRINGS: Record<GameLang, LocalizedStrings> = {
     langButtonLabel: 'ಕನ್ನಡ',
     brandTitle: 'ಸೊಳ್ಳೆ · Sulle',
     brandTagline: 'ರಾತ್ರಿ ಕಳ್ಳ · RAATRI KALLA',
-    gameSleeperTab: '😴 ಅಜ್ಜನ ನಿದ್ದೆ · Sleep',
-    gameRunnerTab: '⚡ 3D ರನ್ ಬ್ಯಾಟ್ · Chase',
+    gameSleeperTab: '😴 ಅಜ್ಜನ ನಿದ್ದೆ',
+    gameRunnerTab: '🔫 3D ಓಟ & ಶೂಟ್',
+    gameHuntTab: '🏠 3D ಮನೆ & ಸಿಟಿ',
     playNightPrefix: '▶ ಆಟ ಶುರು · NIGHT',
-    playRunnerPrefix: '⚡ 3D ಓಟ ಶುರು · RUN',
+    playRunnerPrefix: '▶ 3D ಓಟ ಶುರು · RUN',
+    playHuntPrefix: '▶ 3D ಹಂಟ್ ಶುರು · HUNT',
     play3dChaseBtn: '⚡ 3D ಬ್ಯಾಟ್ ಚೇಸ್!',
     chooseRunnerHero: 'ಹೀರೋ ಆಯ್ಕೆ · PICK HERO',
     bulletsBadgeSuffix: 'PAR SHOTS',

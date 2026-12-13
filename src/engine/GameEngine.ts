@@ -11,6 +11,7 @@ import { getBlasterSkin } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
 import { storage, type AchievementDef, type DdaModifiers } from '../services/Storage';
+import { telemetry } from '../services/Telemetry';
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -50,7 +51,7 @@ export interface StartRunOptions {
 
 export interface RunSummary {
   mode: 'campaign' | 'endless';
-  playStyle?: 'sniper' | 'runner3d';
+  playStyle?: 'sniper' | 'runner3d' | 'hunt3d';
   levelId: number;
   levelName: string;
   score: number;
@@ -63,7 +64,9 @@ export interface RunSummary {
   rankTitle?: string;
   bulletsLeft?: number;
   totalBullets?: number;
-  loseReason?: 'bites' | 'ammo';
+  bitesTaken?: number;
+  maxBites?: number;
+  loseReason?: 'bites' | 'ammo' | 'time';
   coinsEarned: number;
   revivedUsed: boolean;
 }
@@ -72,6 +75,7 @@ export interface EngineCallbacks {
   onPhaseChange: (phase: GamePhase, summary?: RunSummary) => void;
   onHudUpdate: (hud: HudSnapshot) => void;
   onAchievementUnlock?: (badge: AchievementDef) => void;
+  onReticleUpdate?: (reticle: { xPct: number; yPct: number; locked: boolean; visible: boolean }) => void;
 }
 
 const CLIP_SIZE = 6;
@@ -253,6 +257,7 @@ export class GameEngine {
       this.addFloatingText(WORLD_WIDTH / 2, 258, '🍀 EXTRA POWER-UPS ACTIVE!', '#4ade80', 0.95);
     }
 
+    telemetry.log('level_start', { game: 'sleeper', mode: 'campaign', levelId: this.level.id });
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
   }
@@ -265,6 +270,7 @@ export class GameEngine {
     this.phase = 'playing';
     audioEngine.playMeme('memeChalo', true);
     this.addFloatingText(WORLD_WIDTH / 2, 210, '♾️ ENDLESS NIGHT LOOP!', '#38bdf8', 1.25);
+    telemetry.log('level_start', { game: 'sleeper', mode: 'endless', levelId: 1 });
     this.callbacks.onPhaseChange('playing');
     this.emitHud();
   }
@@ -527,7 +533,9 @@ export class GameEngine {
   }
 
   private getRayTolerance(isZap: boolean): number {
-    return isZap ? 8 : 3;
+    if (isZap) return 8;
+    const skinId = storage.getData().equippedSkin;
+    return skinId === 'chappal' ? 6 : 3;
   }
 
   private hasTargetNear(wx: number, wy: number, pad = 1): boolean {
@@ -556,8 +564,13 @@ export class GameEngine {
       }
     }
     hits.sort((a, b) => a.dist - b.dist);
+    const skinId = storage.getData().equippedSkin;
     if (!isZap) {
-      return hits.length > 0 ? [hits[0].idx] : [];
+      const pierceCap = skinId === 'belan' ? 2 : 1;
+      return hits
+        .slice(0, pierceCap)
+        .map((h) => h.idx)
+        .sort((a, b) => b - a);
     }
     // Descending order for safe splice during Zap multi-hit kills
     return hits.map((h) => h.idx).sort((a, b) => b - a);
@@ -956,6 +969,24 @@ export class GameEngine {
       this.addFloatingText(m.x, m.y + 18, '🦠 SPLIT!', '#4ade80', 0.95);
     }
 
+    if (m.comedyRole === 'neta') {
+      this.score += 180;
+      this.addFloatingText(m.x, m.y - 26, '🕶️ NETA BUSTED! +180', '#fde047', 1.05);
+    } else if (m.comedyRole === 'chor') {
+      this.score += 150;
+      this.bulletsRemaining += 3;
+      this.addFloatingText(m.x, m.y - 26, '🥷 CHOR PAKDA! +3 🔫', '#4ade80', 1.05);
+    }
+
+    if (skin.id === 'diya') {
+      for (const ally of this.mosquitoes) {
+        if (ally.kind !== 'boss' && Math.hypot(ally.x - m.x, ally.y - m.y) <= 85) {
+          ally.state = 'stunned';
+          ally.stateTimer = Math.max(ally.stateTimer, 550);
+        }
+      }
+    }
+
     this.impacts.push({
       x: m.x,
       y: m.y,
@@ -1101,6 +1132,7 @@ export class GameEngine {
     const coinsEarned = computeCampaignCoins(this.kills, stars, RANK_META[rank].bonusCoins);
 
     storage.recordLevelWin(this.level.id, this.score, stars, this.kills, accuracy, rank);
+    telemetry.log('level_clear', { game: 'sleeper', levelId: this.level.id, score: this.score, rank });
 
     this.callbacks.onPhaseChange('level_clear', {
       mode: 'campaign',
@@ -1143,6 +1175,7 @@ export class GameEngine {
     } else {
       storage.consumeStaminaOnLoss(this.level.id, accuracy);
     }
+    telemetry.log('level_fail', { game: 'sleeper', levelId: this.level.id, reason: loseReason, remaining });
 
     this.callbacks.onPhaseChange('game_over', {
       mode: this.mode,
@@ -1228,7 +1261,7 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.loop);
   };
 
-  private updateSleeperAndAmbience(dtMs: number, dtSec: number, nowMs: number): void {
+  private updateSleeperAndAmbience(dtMs: number, dtSec: number, _nowMs: number): void {
     this.sleeper.breathPhase += dtSec * 2.1;
     if (this.sleeper.shakeTimerMs > 0) {
       this.sleeper.shakeTimerMs = Math.max(0, this.sleeper.shakeTimerMs - dtMs);
@@ -1267,8 +1300,15 @@ export class GameEngine {
           driftPhase: Math.random() * Math.PI * 2,
         });
       }
-      if (this.phase === 'playing' && this.mosquitoes.length <= 2) {
-        audioEngine.maybePlaySnore(nowMs);
+      if (this.phase === 'playing' && !this.sleeper.speechBubble && Math.random() < 0.08) {
+        const lines =
+          storage.getLang() === 'kn'
+            ? ['Ayyo fan haako guru...', 'Nidde maadbeku...', 'Biryani mugisbeda...']
+            : ['Fan 5 pe kar re...', 'Biryani kidhar hai...', 'Light band kar yaar...'];
+        this.sleeper.speechBubble = {
+          text: lines[Math.floor(Math.random() * lines.length)],
+          lifeMs: 1400,
+        };
       }
     }
 
@@ -1631,6 +1671,10 @@ export class GameEngine {
             this.mosquitoes.splice(i, 1);
             continue;
           }
+          if (m.comedyRole === 'chor' && this.mode === 'campaign' && this.bulletsRemaining > 2) {
+            this.bulletsRemaining -= 1;
+            this.addFloatingText(m.x, m.y - 24, '🥷 CHOR STOLE -1 🔫!', '#fb923c', 1.0);
+          }
           this.hurtSleeper();
           if (m.kind === 'boss') {
             m.state = 'flying';
@@ -1834,9 +1878,16 @@ export class GameEngine {
     const songPool = this.level.singerSongs;
     const songIndex =
       kind === 'singer' ? songPool[Math.floor(Math.random() * songPool.length)] : undefined;
+    let comedyRole: Mosquito['comedyRole'];
+    if (this.level.id >= 2 && kind === 'ninja' && Math.random() < 0.35) {
+      comedyRole = 'chor';
+    } else if (this.level.id >= 3 && (kind === 'tank' || kind === 'guard') && Math.random() < 0.45) {
+      comedyRole = 'neta';
+    }
     const mosquito: Mosquito = {
       id: this.nextId++,
       kind,
+      comedyRole,
       x,
       y,
       vx: 0,

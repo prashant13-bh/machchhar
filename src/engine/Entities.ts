@@ -33,6 +33,7 @@ export interface Mosquito {
   isDecoy?: boolean;
   decoyLifeMs?: number;
   chargeTimerMs?: number;
+  comedyRole?: 'neta' | 'barati' | 'chor';
 }
 
 export interface SoundWaveRing {
@@ -168,9 +169,16 @@ export interface SleeperState {
 
 export interface HudSnapshot {
   mode: 'campaign' | 'endless';
-  playStyle?: 'sniper' | 'runner3d';
+  playStyle?: 'sniper' | 'runner3d' | 'hunt3d';
   shockwavePct?: number;
   chaserAlert?: boolean;
+  batInRange?: boolean;
+  blasterAmmo?: number;
+  blasterMaxAmmo?: number;
+  timeLeftSec?: number;
+  radarText?: string;
+  bitesCount?: number;
+  maxBites?: number;
   levelId: number;
   levelName: string;
   score: number;
@@ -190,4 +198,20 @@ export interface HudSnapshot {
   coilMs: number;
   scoreMultiplier: number;
   mechanicHint?: string;
+  weaponKind?: 'blaster' | 'shotgun' | 'carbine';
+  adsZoom?: boolean;
+  zoneRadius?: number;
+  zoneOutside?: boolean;
+  floorNum?: 1 | 2;
+  killFeed?: string;
+  yawDeg?: number;
+  miniMap?: {
+    px: number;
+    pz: number;
+    yaw: number;
+    zoneR: number;
+    blocks: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; kind: string }>;
+    bugs: Array<{ x: number; z: number }>;
+    crates: Array<{ x: number; z: number; kind: string }>;
+  };
 }

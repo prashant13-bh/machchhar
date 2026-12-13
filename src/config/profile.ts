@@ -1,4 +1,4 @@
-export type GameId = 'sleeper' | 'runner';
+export type GameId = 'sleeper' | 'runner' | 'hunt';
 
 export type RunnerCharacterId =
   | 'grandpa'
@@ -171,7 +171,7 @@ export function getRunnerCharacter(id: string | undefined): RunnerCharacterDef {
   return RUNNER_CHARACTERS.find((c) => c.id === id) ?? RUNNER_CHARACTERS[0];
 }
 
-export type BlasterSkinId = 'classic' | 'chappal' | 'racket' | 'diya';
+export type BlasterSkinId = 'classic' | 'chappal' | 'racket' | 'diya' | 'belan';
 
 export interface BlasterSkinDef {
   id: BlasterSkinId;
@@ -213,13 +213,43 @@ export const BLASTER_SKINS: BlasterSkinDef[] = [
   },
   {
     id: 'diya',
-    name: 'Coil Cannon',
+    name: 'Agarbatti Coil',
     icon: '🔥',
     cost: 200,
-    tracerColor: '#fb923c',
-    impactLabels: ['BHASM!', 'SWAAHA!', 'ROASTED!', 'BOOM!'],
-    desc: 'Blazing mosquito-coil ember blasts.',
+    tracerColor: '#c084fc',
+    impactLabels: ['KHAAS-KHAAS!', 'SMOKE!', 'DIZZY!', 'BHASM!'],
+    desc: 'Emits purple agarbatti smoke rings that stun nearby swarms.',
   },
+  {
+    id: 'belan',
+    name: 'Belan Boomerang',
+    icon: '🥖',
+    cost: 160,
+    tracerColor: '#f59e0b',
+    impactLabels: ['BELAN!', 'BONK!', 'PIERCE!', 'CHUTNEY!'],
+    desc: 'Heavy spinning rolling pin that pierces 2 bugs in one shot.',
+  },
+];
+
+export interface MohallaCityDef {
+  name: string;
+  basePoints: number;
+}
+
+export const MOHALLA_CITIES: MohallaCityDef[] = [
+  { name: 'Bengaluru', basePoints: 48200 },
+  { name: 'Mumbai', basePoints: 46800 },
+  { name: 'Delhi', basePoints: 45400 },
+  { name: 'Hyderabad', basePoints: 41900 },
+  { name: 'Pune', basePoints: 39600 },
+  { name: 'Chennai', basePoints: 37400 },
+  { name: 'Mysuru', basePoints: 35800 },
+  { name: 'Lucknow', basePoints: 34200 },
+  { name: 'Patna', basePoints: 33500 },
+  { name: 'Jaipur', basePoints: 31900 },
+  { name: 'Kolkata', basePoints: 30800 },
+  { name: 'Ahmedabad', basePoints: 29500 },
+  { name: 'Global', basePoints: 26400 },
 ];
 
 export interface PlayerTitleDef {

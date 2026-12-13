@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F4F7FB"
+    android:background="#090E1E"
     android:fitsSystemWindows="true"
     android:orientation="vertical"
     android:padding="16dp">
@@ -18,11 +18,11 @@
             android:id="@+id/btnBackGuide"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:background="@drawable/bg_night_card"
+            android:background="@drawable/bg_night_card_dark"
             android:paddingHorizontal="14dp"
             android:text="← Back"
             android:textAllCaps="false"
-            android:textColor="#0369A1"
+            android:textColor="#38BDF8"
             android:textStyle="bold" />
 
         <TextView
@@ -30,8 +30,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="end"
-            android:text="FIELD MANUAL"
-            android:textColor="#D97706"
+            android:text="FIELD MANUAL · 2 GAMES"
+            android:textColor="#FBBF24"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -51,16 +51,16 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:orientation="vertical"
                 android:padding="16dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="🎯 Fast Aim &amp; Reload"
-                    android:textColor="#B45309"
-                    android:textSize="17sp"
+                    android:text="😴 Game 1: Sleep Watch (Bedroom)"
+                    android:textColor="#FBBF24"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -68,25 +68,25 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="4dp"
-                    android:text="• Touch and drag anywhere on the screen to sweep the dotted laser sight.\n• Release your finger to blast locked targets instantly!\n• Tap the top-left 6-shot ammo pill anytime to reload early between waves."
-                    android:textColor="#334155"
-                    android:textSize="14sp" />
+                    android:text="• Drag anywhere to sweep the aiming beam &amp; release (or tap directly on a mosquito) to fire!\n• Watch your fixed Par Shot budget carefully each Night.\n• Tap the ammo pill anytime for an early reload."
+                    android:textColor="#E2E8F0"
+                    android:textSize="13.5sp" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:orientation="vertical"
                 android:padding="16dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="🦟 Mosquito Squad"
-                    android:textColor="#0284C7"
-                    android:textSize="17sp"
+                    android:text="🔫 Game 2: 3D Night Run &amp; Shoot"
+                    android:textColor="#38BDF8"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -94,25 +94,25 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="4dp"
-                    android:text="🦟 Buzzer (1 HP): Standard pest (100 pts).\n🎧 DJ Singer (1 HP): Sings loudly — hit mid-song for MIC DROP (300 pts)!\n🥷 Shadow Ninja (1 HP): Agile flyer that dodges laser locks.\n🛡️ Armored Tank (2 HP): First hit stuns with a BONK!\n👑 King Mosquito (6 HP): Giant boss on Boss Nights (1,000 pts)!"
-                    android:textColor="#334155"
-                    android:textSize="14sp" />
+                    android:text="• Choose from 8 playable heroes across all ages!\n• Drag Left/Right to weave lanes across city streets.\n• Tap any mosquito or hit 🔫 SHOOT to fire Plasma Bolts.\n• Swipe Up or tap ⬆️ JUMP to leap over cones &amp; crates.\n• Tap ⚡ BAT when pests enter the yellow ring for 2X Shockwave Charge &amp; Sonic Ring Parries!"
+                    android:textColor="#E2E8F0"
+                    android:textSize="13.5sp" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:orientation="vertical"
                 android:padding="16dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="⚡ Power-Ups &amp; Fever Streaks"
-                    android:textColor="#15803D"
-                    android:textSize="17sp"
+                    android:text="🦟 Mosquito Squad &amp; Power-Ups"
+                    android:textColor="#4ADE80"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -120,9 +120,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="4dp"
-                    android:text="⚡ Zap Ammo: Infinite rapid ammo + chain hits (2 dmg).\n🌀 Sleep Coil: Slows every mosquito by 52%.\n💖 Deep Sleep: Restores +1 Sleep Heart.\n🔥 Every 5x combo streak awards +5 Sleep Coins!"
-                    android:textColor="#334155"
-                    android:textSize="14sp" />
+                    android:text="🦟 Buzzer (1 HP) &amp; 🎧 DJ Singer (1 HP · +300 MIC DROP!).\n🛡️ Armored Tank (2 HP): Break golden shield on hit #1 or smash in 1 Electric Bat swing.\n👑 Boss Waves: Shoot &amp; Bat-Parry incoming sonic rings.\n⚡ Batteries &amp; Fever Streaks unlock heroes &amp; double coins!"
+                    android:textColor="#CBD5E1"
+                    android:textSize="13.5sp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
@@ -133,7 +133,7 @@
         android:layout_height="48dp"
         android:layout_marginTop="10dp"
         android:background="@drawable/bg_gold_button"
-        android:text="▶ BACK TO BEDROOM"
+        android:text="▶ BACK TO GAME"
         android:textColor="#1E1B4B"
         android:textSize="15sp"
         android:textStyle="bold" />

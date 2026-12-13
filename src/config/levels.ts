@@ -124,7 +124,9 @@ export interface SpawnWeights {
   splitter?: number;
 }
 
-export type PlayStyle = 'sniper' | 'runner3d';
+export type PlayStyle = 'sniper' | 'runner3d' | 'hunt3d';
+
+export type HuntZoneKind = 'home' | 'city';
 
 export interface LevelConfig {
   id: number;
@@ -132,6 +134,9 @@ export interface LevelConfig {
   subtitle: string;
   twistLabel: string;
   playStyle: PlayStyle;
+  huntZone?: HuntZoneKind;
+  hasShrinkZone?: boolean;
+  timeLimitSec?: number;
   mechanic: LevelMechanic;
   role: LevelPacingRole;
   targetKills: number;
@@ -441,16 +446,16 @@ export function getRunnerLevelConfig(stageId: number): LevelConfig {
     id: safeId,
     name: `Run ${safeId}: ${title}`,
     subtitle: isBoss
-      ? '3D CHASE WAVE! Heavy tanks & swarms pursuing your hero!'
-      : 'Steer left/right & swing your Electric Bat at pursuing mosquitoes!',
+      ? '3D BOSS CHASE! Shoot down incoming swarms, jump hazards & zap chasers!'
+      : 'Steer lanes, tap to SHOOT plasma bolts, swipe UP to jump, & ⚡ BAT close pests!',
     twistLabel: isBoss
-      ? '👑 Boss Chase · Charge 100% Shockwave!'
-      : '🏏⚡ Drag/Arrows to Steer · Tap/Space to Bat!',
+      ? '👑 Boss Chase · Tap to Shoot · ⚡ Shockwave!'
+      : '🔫 Tap to Shoot · ⬆️ Jump · ⚡ Space/Bat Close Pests!',
     playStyle: 'runner3d',
     mechanic: 'classic',
     role: isBoss ? 'boss' : isSpike ? 'spike' : safeId === 1 ? 'onboarding' : 'relief',
     targetKills,
-    bulletBudget: Math.round(targetKills * 1.8),
+    bulletBudget: Math.round(targetKills * 1.8) + (isBoss ? 12 : 0),
     spawnIntervalMs: Math.max(540, 1180 - (safeId - 1) * 65),
     maxConcurrent: Math.min(9, 4 + Math.floor(safeId / 2)),
     speedMultiplier: Math.min(1.75, 0.96 + (safeId - 1) * 0.075),
@@ -460,5 +465,160 @@ export function getRunnerLevelConfig(stageId: number): LevelConfig {
     isBossLevel: isBoss,
     maxHearts: isBoss ? 5 : 4,
     powerUpChance: 0.28,
+  };
+}
+
+export const TOTAL_HUNT_LEVELS = 10;
+
+const HUNT_STAGES: Array<{
+  zone: HuntZoneKind;
+  name: string;
+  subtitle: string;
+  twist: string;
+  targetKills: number;
+  bulletBudget: number;
+  timeLimitSec: number;
+  maxBites: 3 | 5;
+  hasShrinkZone?: boolean;
+  isBoss?: boolean;
+}> = [
+  {
+    zone: 'home',
+    name: 'Home 1: Pochinki 2F Farmhouse',
+    subtitle: 'Loot the 2-story compound, climb stairs to the roof balcony & clear swarms — 3 Bites = Knockout!',
+    twist: '🏠 2-Story Compound · 🪜 Climb Stairs · 🎯 Aim Zoom + ⚡ Bat!',
+    targetKills: 10,
+    bulletBudget: 18,
+    timeLimitSec: 95,
+    maxBites: 3,
+  },
+  {
+    zone: 'city',
+    name: 'City 2: Street Hot-Drop Raid',
+    subtitle: 'Drop beside the Watchtower & UAZ Jeep in real OSM city streets — collect red-flare crates!',
+    twist: '🏙️ Live OSM City · 🪂 Flare Airdrops · 🔫 Finite Bullets!',
+    targetKills: 14,
+    bulletBudget: 24,
+    timeLimitSec: 115,
+    maxBites: 5,
+  },
+  {
+    zone: 'home',
+    name: 'Home 3: Balcony & Shed Siege',
+    subtitle: 'Blue Swarm Zone closes in around the yard! Hold the 2F parapet & loot Shotgun / Medkit crates!',
+    twist: '🔵 Shrinking Zone · 🔫 Shotgun Crates · 3 Bites Limit!',
+    targetKills: 15,
+    bulletBudget: 26,
+    timeLimitSec: 110,
+    maxBites: 3,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'city',
+    name: 'City 4: Mohalla Blue-Zone Ambush',
+    subtitle: 'Roam sandbag bunkers & parks while the Blue Zone shrinks — armored Tank mosquitoes guard alleys!',
+    twist: '🔵 Blue Zone Shrink · 🛡️ Armored Swarms · 📦 Grab Ammo!',
+    targetKills: 18,
+    bulletBudget: 30,
+    timeLimitSec: 120,
+    maxBites: 5,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'home',
+    name: 'Home 5: Compound Boss King',
+    subtitle: 'CHICKEN DINNER BOSS! Giant Blood-Moon King rules the 2F rooftop — charge Bat Zap to 100%!',
+    twist: '👑 Compound Boss · 🔵 Zone Closing · ⚡ Bat = +4 Ammo!',
+    targetKills: 18,
+    bulletBudget: 32,
+    timeLimitSec: 120,
+    maxBites: 3,
+    hasShrinkZone: true,
+    isBoss: true,
+  },
+  {
+    zone: 'city',
+    name: 'City 6: Watchtower Carbine Blitz',
+    subtitle: 'Climb the 3.4m street Watchtower for high-ground ADS sniping & grab Rapid Carbine drops!',
+    twist: '🗼 Climb Watchtower · 🔥 Rapid Carbine · 🎵 DJ Singers!',
+    targetKills: 20,
+    bulletBudget: 34,
+    timeLimitSec: 130,
+    maxBites: 5,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'home',
+    name: 'Home 7: Blackout 2F Villa Defense',
+    subtitle: 'Mosquito squads rush both floors & the shed! Sprint stairs cleanly — 3 Bites = Game Over!',
+    twist: '🏠 Multi-Floor Rush · 💉 Medkit Crates · 🎯 Scope Aim!',
+    targetKills: 22,
+    bulletBudget: 36,
+    timeLimitSec: 125,
+    maxBites: 3,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'city',
+    name: 'City 8: Bazaar Circle Mayhem',
+    subtitle: 'Tight shrinking circle across downtown streets! Chain 5-pellet Shotgun blasts inside sandbags!',
+    twist: '🔵 Tight Final Circle · 💥 Spread Shotgun · 🏙️ OSM Grid!',
+    targetKills: 24,
+    bulletBudget: 40,
+    timeLimitSec: 140,
+    maxBites: 5,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'home',
+    name: 'Home 9: Rooftop Holdout Final',
+    subtitle: 'Hold the Pochinki 2F rooftop balcony against elite waves as the Blue Zone locks the house!',
+    twist: '🏠 2F Rooftop Defence · 🔵 Lock-In Circle · ⚡ Adrenaline!',
+    targetKills: 26,
+    bulletBudget: 42,
+    timeLimitSec: 135,
+    maxBites: 3,
+    hasShrinkZone: true,
+  },
+  {
+    zone: 'city',
+    name: 'City 10: Emperor Royale Finale',
+    subtitle: 'FINAL CHICKEN DINNER! Defeat the Emperor Swarm in your city square inside the final shrinking zone!',
+    twist: '🏆 #1 Mosquito Royale · 👑 Emperor Boss · 🔵 Final Zone!',
+    targetKills: 28,
+    bulletBudget: 48,
+    timeLimitSec: 155,
+    maxBites: 5,
+    hasShrinkZone: true,
+    isBoss: true,
+  },
+];
+
+export function getHuntLevelConfig(stageId: number, bitePreference?: 3 | 5): LevelConfig {
+  const safeId = Math.max(1, Math.min(HUNT_STAGES.length, Math.floor(stageId)));
+  const s = HUNT_STAGES[safeId - 1];
+  const maxHearts = bitePreference ?? s.maxBites;
+  return {
+    id: safeId,
+    name: s.name,
+    subtitle: s.subtitle,
+    twistLabel: s.twist,
+    playStyle: 'hunt3d',
+    huntZone: s.zone,
+    hasShrinkZone: Boolean(s.hasShrinkZone),
+    timeLimitSec: s.timeLimitSec,
+    mechanic: 'classic',
+    role: s.isBoss ? 'boss' : safeId % 2 === 0 ? 'spike' : safeId === 1 ? 'onboarding' : 'relief',
+    targetKills: s.targetKills,
+    bulletBudget: s.bulletBudget,
+    spawnIntervalMs: 1400,
+    maxConcurrent: Math.min(8, 4 + Math.floor(safeId / 2)),
+    speedMultiplier: 0.95 + (safeId - 1) * 0.06,
+    dodgeChance: 0,
+    weights: { normal: 46, ninja: 0, tank: 28, singer: 26 },
+    singerSongs: [(safeId - 1) % 4, safeId % 4],
+    isBossLevel: Boolean(s.isBoss),
+    maxHearts,
+    powerUpChance: 0.3,
   };
 }

@@ -74,15 +74,23 @@ import { getStrings } from '../src/config/i18n';
 import { AD_CONFIG, getActiveAndroidAdIds } from '../src/config/ads';
 import {
   TOTAL_CAMPAIGN_LEVELS,
+  TOTAL_HUNT_LEVELS,
   TOTAL_RUNNER_LEVELS,
+  getHuntLevelConfig,
   getLevelConfig,
   getNightTheme,
   getRunnerLevelConfig,
 } from '../src/config/levels';
 import { RUNNER_CHARACTERS } from '../src/config/profile';
-import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService } from '../src/services/Storage';
+import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService, storage } from '../src/services/Storage';
+import * as THREE from 'three';
 import { GameEngine } from '../src/engine/GameEngine';
+import { Hunt3DEngine } from '../src/engine/Hunt3DEngine';
 import { Runner3DEngine } from '../src/engine/Runner3DEngine';
+import { buildRealCityWorld, buildRealHomeWorld, resolveFloorElevation } from '../src/engine/World3DBuilder';
+import { realCityMapService } from '../src/services/RealCityMapService';
+import { buildChallengeUrl, parseIncomingChallenge } from '../src/services/ShareCard';
+import { telemetry } from '../src/services/Telemetry';
 
 function createMockCanvas() {
   const grad = { addColorStop: () => { } };
@@ -699,26 +707,88 @@ test('Levels & Runner3DEngine: two separate games, selectable hero avatars, and 
   assert.equal(sanitized.getData().equippedSkin, 'classic');
   assert.deepEqual(sanitized.getData().achievements, ['first_swat']);
 
-  let lastHud: { playStyle?: string; levelId: number } | undefined;
-  let clearSummary: { playStyle?: string; levelId: number } | undefined;
+  let lastHud:
+    | {
+        playStyle?: string;
+        levelId: number;
+        blasterAmmo?: number;
+        blasterMaxAmmo?: number;
+        bulletsRemaining?: number;
+        totalBullets?: number;
+        targetKills?: number;
+      }
+    | undefined;
+  let clearSummary: { playStyle?: string; levelId: number; bulletsLeft?: number; totalBullets?: number } | undefined;
   const canvas = createMockCanvas();
   const runner = new Runner3DEngine(canvas, {
     onPhaseChange: (phase, summary) => {
       if (phase === 'level_clear' && summary) {
-        clearSummary = { playStyle: summary.playStyle, levelId: summary.levelId };
+        clearSummary = {
+          playStyle: summary.playStyle,
+          levelId: summary.levelId,
+          bulletsLeft: summary.bulletsLeft,
+          totalBullets: summary.totalBullets,
+        };
       }
     },
     onHudUpdate: (hud) => {
-      lastHud = { playStyle: hud.playStyle, levelId: hud.levelId };
+      lastHud = {
+        playStyle: hud.playStyle,
+        levelId: hud.levelId,
+        blasterAmmo: hud.blasterAmmo,
+        blasterMaxAmmo: hud.blasterMaxAmmo,
+        bulletsRemaining: hud.bulletsRemaining,
+        totalBullets: hud.totalBullets,
+        targetKills: hud.targetKills,
+      };
     },
   });
 
+  runner.setHeroCharacter('lady');
   runner.startCampaignLevel(1);
   assert.equal(runner.getPhase(), 'playing');
   assert.equal(lastHud?.playStyle, 'runner3d');
   assert.equal(lastHud?.levelId, 1);
+  assert.equal(lastHud?.targetKills, 13);
+  assert.equal(lastHud?.totalBullets, 23);
+  assert.equal(lastHud?.bulletsRemaining, 23);
+  assert.equal(lastHud?.blasterAmmo, 12);
 
+  runner.shootBlasterAt();
+  assert.equal(lastHud?.blasterAmmo, 11);
+  assert.equal(lastHud?.bulletsRemaining, 22);
+  runner.jump();
+  runner.manualReload();
   runner.swingElectricBat();
+  assert.equal(lastHud?.bulletsRemaining, 22, 'Electric Bat swing must not waste blaster bullet budget');
+
+  // Strict 3D aiming verification: off-center mosquito must NOT auto-lock from center forward aim
+  const rInternals = runner as unknown as {
+    spawnBug: () => void;
+    bugs: Array<{ x: number; y: number; z: number; bobPhase: number; knockedOut: boolean }>;
+    camera: THREE.PerspectiveCamera;
+    pickMosquitoAtNdc: (x: number, y: number) => unknown;
+    triggerWin: () => void;
+  };
+  rInternals.bugs.length = 0;
+  rInternals.spawnBug();
+  const offBug = rInternals.bugs[0];
+  offBug.x = 2.8;
+  offBug.y = 1.65;
+  offBug.z = -18;
+  offBug.bobPhase = 0;
+  assert.equal(
+    rInternals.pickMosquitoAtNdc(0, 0),
+    null,
+    'Center aim must not auto-lock an off-lane mosquito at x=2.8'
+  );
+  const exactProj = new THREE.Vector3(offBug.x, offBug.y, offBug.z).project(rInternals.camera);
+  assert.equal(
+    rInternals.pickMosquitoAtNdc(exactProj.x, exactProj.y),
+    offBug,
+    'Exact reticle placement over mosquito must lock cleanly'
+  );
+
   runner.pause();
   assert.equal(runner.getPhase(), 'paused');
   runner.resume();
@@ -727,34 +797,36 @@ test('Levels & Runner3DEngine: two separate games, selectable hero avatars, and 
   runner.setSuspended(false);
 
   // Trigger win on Run 1 and assert Run 1 summary strictly stays 'runner3d' for Next Run 2
-  const runnerInternal = runner as unknown as { triggerWin: () => void };
-  runnerInternal.triggerWin();
+  rInternals.triggerWin();
   assert.equal(runner.getPhase(), 'level_clear');
   assert.equal(clearSummary?.playStyle, 'runner3d');
   assert.equal(clearSummary?.levelId, 1);
 
-  runner.startCampaignLevel(2);
-  assert.equal(runner.getPhase(), 'playing');
-  assert.equal(lastHud?.playStyle, 'runner3d');
-  assert.equal(lastHud?.levelId, 2);
+  for (const biomeRun of [2, 3, 4, 6, 10]) {
+    runner.startCampaignLevel(biomeRun);
+    assert.equal(runner.getPhase(), 'playing');
+    assert.equal(lastHud?.playStyle, 'runner3d');
+    assert.equal(lastHud?.levelId, biomeRun);
+  }
 
   runner.returnToMenu();
   assert.equal(runner.getPhase(), 'menu');
   runner.destroy();
 });
 
-test('i18n & StorageService: defaults to Kannada, toggles Hindi cleanly, and exposes localized strings', () => {
+test('i18n & StorageService: defaults to Hindi, toggles Kannada cleanly, and exposes localized strings', () => {
   memStorage.clear();
   const s = new StorageService();
-  assert.equal(s.getLang(), 'kn');
-  assert.match(getStrings('kn').brandTitle, /Sulle/);
+  assert.equal(s.getLang(), 'hi');
   assert.equal(getStrings('hi').brandTitle, 'Machchhar');
+  assert.match(getStrings('kn').brandTitle, /Sulle/);
+  assert.ok(getStrings('hi').memes.memeChalo.length);
   assert.ok(getStrings('kn').nightTwists[1]?.length);
 
-  assert.equal(s.toggleLang(), 'hi');
+  assert.equal(s.toggleLang(), 'kn');
   const reloaded = new StorageService();
-  assert.equal(reloaded.getLang(), 'hi');
-  assert.equal(reloaded.toggleLang(), 'kn');
+  assert.equal(reloaded.getLang(), 'kn');
+  assert.equal(reloaded.toggleLang(), 'hi');
 });
 
 test('AD_CONFIG: active Android production AdMob IDs and Web AdSense client are wired correctly', () => {
@@ -765,4 +837,156 @@ test('AD_CONFIG: active Android production AdMob IDs and Web AdSense client are 
   assert.equal(ids.interstitial, 'ca-app-pub-4294909088049855/8868202580');
   assert.equal(ids.nativeAdvanced, 'ca-app-pub-4294909088049855/7962315022');
   assert.equal(AD_CONFIG.web.adsenseClientId, 'ca-pub-4294909088049855');
+});
+
+test('Phase 1 Growth & Comedy: Mohalla leaderboard, Daily Raid reward, Belan skin, Challenge links & Telemetry', () => {
+  memStorage.clear();
+  const s = new StorageService();
+  s.setCity('Mysuru');
+  assert.equal(s.getCity(), 'Mysuru');
+
+  s.recordLevelWin(1, 3000, 3, 8, 92, 'S+');
+  const board = s.getMohallaLeaderboard();
+  const mysuru = board.find((c) => c.name === 'Mysuru');
+  assert.ok(mysuru && mysuru.isUserCity && mysuru.totalPoints > 35800);
+
+  assert.equal(s.isDailyRaidAvailable(), true);
+  const raid1 = s.claimDailyRaidReward();
+  assert.equal(raid1.claimed, true);
+  assert.equal(raid1.coins, 80);
+  assert.equal(s.isDailyRaidAvailable(), false);
+  assert.equal(s.claimDailyRaidReward().claimed, false);
+
+  s.addCoins(200);
+  assert.equal(s.buyOrEquipSkin('belan').action, 'bought');
+  assert.equal(s.getData().equippedSkin, 'belan');
+
+  const url = buildChallengeUrl({ game: 'runner', levelId: 3, targetScore: 2450, from: 'Raju<script>' });
+  const parsed = parseIncomingChallenge('?' + url.split('?')[1]);
+  assert.deepEqual(parsed, {
+    game: 'runner',
+    levelId: 3,
+    targetScore: 2450,
+    from: 'Raju<script>',
+  });
+  assert.equal(s.recordChallengeWin(), 100);
+
+  telemetry.log('city_selected', { city: 'Mysuru' });
+  assert.ok(telemetry.getRecentEvents().some((e) => e.name === 'city_selected'));
+});
+
+test('3D Home & Real City Hunt: World3DBuilder, CityBlueprint, Bite Limit (3/5), Timer & Bat Charge', () => {
+  memStorage.clear();
+  storage.setCity('Mumbai');
+  storage.setHuntBiteLimit(3);
+
+  const mumbaiBp = realCityMapService.getCityBlueprint('Mumbai');
+  assert.equal(mumbaiBp.city, 'Mumbai');
+  assert.ok(mumbaiBp.buildings.length >= 10 && mumbaiBp.roads.length >= 4);
+  assert.equal(mumbaiBp.hasCoastline, true);
+
+  const homeWorld = buildRealHomeWorld(null, 'full_home');
+  assert.ok(homeWorld.colliders.length >= 12 && homeWorld.spawnPoints.length >= 6);
+  assert.ok(homeWorld.stairs.length >= 1 && homeWorld.decks.length >= 1);
+  assert.ok(homeWorld.miniMapBlocks.length >= 2);
+  assert.ok(homeWorld.animatedFan !== null);
+
+  // Staircase & 2F Rooftop elevation check (ground 0m -> stair ramp -> 4.2m balcony deck)
+  const stair = homeWorld.stairs[0];
+  const midX = (stair.minX + stair.maxX) * 0.5;
+  const lowZ = stair.axis === 'z' ? stair.lowCoord : (stair.minZ + stair.maxZ) * 0.5;
+  const highZ = stair.axis === 'z' ? stair.highCoord : (stair.minZ + stair.maxZ) * 0.5;
+  const midZ = (lowZ + highZ) * 0.5;
+  assert.equal(resolveFloorElevation(midX, lowZ, 0, homeWorld), 0);
+  const rampH = resolveFloorElevation(midX, midZ, 1.8, homeWorld);
+  assert.ok(rampH > 1.5 && rampH < 3.0, `Expected mid-stair elevation ~2.1m, got ${rampH}`);
+  const deckH = resolveFloorElevation(0, 2.0, 4.1, homeWorld);
+  assert.equal(deckH, 4.2, 'Standing on 2F Balcony Slab should resolve to 4.2m elevation');
+
+  const cityWorld = buildRealCityWorld(null, mumbaiBp);
+  assert.ok(cityWorld.colliders.length >= 10 && cityWorld.spawnPoints.length >= 3);
+  assert.ok(cityWorld.stairs.length >= 1 && cityWorld.miniMapBlocks.length >= 10);
+
+  assert.equal(TOTAL_HUNT_LEVELS, 10);
+  assert.equal(getHuntLevelConfig(1, 3).huntZone, 'home');
+  assert.equal(getHuntLevelConfig(2, 5).huntZone, 'city');
+  assert.equal(getHuntLevelConfig(3, 3).hasShrinkZone, true);
+  assert.equal(getHuntLevelConfig(10, 5).isBossLevel, true);
+  assert.equal(getHuntLevelConfig(2, 5).maxHearts, 5);
+
+  const mock3dCanvas = createMockCanvas() as unknown as HTMLCanvasElement;
+  let lastHud: Parameters<ConstructorParameters<typeof Hunt3DEngine>[1]['onHudUpdate']>[0] | null = null;
+  let lastLoseReason: string | undefined;
+
+  const hunt = new Hunt3DEngine(mock3dCanvas, {
+    onPhaseChange: (_p, sum) => {
+      if (sum) lastLoseReason = sum.loseReason;
+    },
+    onHudUpdate: (hud) => {
+      lastHud = hud;
+    },
+  });
+
+  hunt.startCampaignLevel(1);
+  assert.equal(hunt.getPhase(), 'playing');
+  assert.equal(lastHud?.playStyle, 'hunt3d');
+  assert.equal(lastHud?.maxBites, 3);
+  assert.equal(lastHud?.bulletsRemaining, 18);
+  assert.equal(lastHud?.weaponKind, 'blaster');
+  assert.ok(Boolean(lastHud?.miniMap) && (lastHud?.miniMap?.blocks.length ?? 0) >= 2);
+  assert.ok((lastHud?.timeLeftSec ?? 0) >= 90);
+
+  // ADS Scope zoom toggle works cleanly
+  hunt.toggleScopeZoom(true);
+  assert.equal(lastHud?.adsZoom, true);
+  hunt.toggleScopeZoom(false);
+  assert.equal(lastHud?.adsZoom, false);
+
+  // Hitting a mosquito with the Electric Bat charges the Bat Battery (+25%) without spending gun bullets!
+  const hInt = hunt as unknown as {
+    playerX: number;
+    playerY: number;
+    playerZ: number;
+    weaponKind: 'blaster' | 'shotgun' | 'carbine';
+    bugs: Array<{ x: number; y: number; z: number; hp: number; knockedOut: boolean }>;
+    batChargePct: number;
+    bulletsRemaining: number;
+    timeLeftSec: number;
+    updateSimulation: (dt: number) => void;
+    triggerGameOver: (r: 'bites' | 'time') => void;
+  };
+  hInt.batChargePct = 0;
+  hInt.bugs[0].x = hInt.playerX + 1.0;
+  hInt.bugs[0].y = hInt.playerY + 1.4;
+  hInt.bugs[0].z = hInt.playerZ;
+  hInt.bugs[0].hp = 3;
+  hInt.bugs[0].knockedOut = false;
+
+  hunt.swingElectricBat();
+  assert.ok(hInt.batChargePct >= 25, 'Electric Bat hit should charge batChargePct by at least 25%');
+  assert.equal(lastHud?.bulletsRemaining, 18, 'Electric Bat swing must preserve gun bullets');
+
+  // Shotgun fires 5-pellet burst while costing only 1 bullet
+  hInt.weaponKind = 'shotgun';
+  hunt.shootBlasterAt();
+  assert.equal(lastHud?.weaponKind, 'shotgun');
+  assert.equal(lastHud?.bulletsRemaining, 17);
+
+  // Switch Bite Limit to 5 and launch City stage 2 (and Shrink Zone stage 3)
+  storage.setHuntBiteLimit(5);
+  hunt.startCampaignLevel(3);
+  assert.equal(lastHud?.maxBites, 5);
+  assert.ok((lastHud?.zoneRadius ?? 0) > 0, 'Stage 3 should emit shrinking Safe Zone radius');
+
+  // Verify bite limit death triggers 'bites' loseReason and timeout triggers 'time' loseReason
+  hInt.triggerGameOver('bites');
+  assert.equal(lastLoseReason, 'bites');
+
+  hunt.startCampaignLevel(1);
+  hInt.timeLeftSec = 0.01;
+  hInt.updateSimulation(0.05);
+  assert.equal(hunt.getPhase(), 'game_over');
+  assert.equal(lastLoseReason, 'time');
+
+  hunt.setSuspended(true);
 });

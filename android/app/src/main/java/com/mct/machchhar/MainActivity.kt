@@ -3,6 +3,7 @@ package com.mct.machchhar
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -37,6 +38,7 @@ class MainActivity : BridgeActivity() {
 
         // Tune Capacitor WebView for smooth 60fps canvas rendering & fast native JS bridge
         bridge?.webView?.let { webView ->
+            webView.setBackgroundColor(Color.parseColor("#090E1E"))
             webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             webView.overScrollMode = View.OVER_SCROLL_NEVER
             webView.isVerticalScrollBarEnabled = false
@@ -81,6 +83,12 @@ class MainActivity : BridgeActivity() {
 
     private fun applyImmersiveMode() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

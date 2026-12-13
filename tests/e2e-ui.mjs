@@ -76,7 +76,7 @@ class CDPClient {
 async function launchChrome(port = 9231) {
   try {
     fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
-  } catch {}
+  } catch { }
   fs.mkdirSync(PROFILE_DIR, { recursive: true });
   const proc = spawn(
     CHROME_PATH,
@@ -147,44 +147,56 @@ async function main() {
     const loaderSeen = await evalJs(cdp, `Boolean(document.getElementById('app-loader'))`);
     assert.equal(loaderSeen, true, 'Boot loader #app-loader should be present on initial paint');
 
-    // Wait for loader dismissal & menu hydration
+    // Wait for loader dismissal & 2-App Launcher hydration
     for (let i = 0; i < 30; i++) {
-      const playExists = await evalJs(cdp, `Boolean(document.getElementById('play-btn'))`);
+      const hubExists = await evalJs(cdp, `Boolean(document.getElementById('open-app-sleeper'))`);
       const loaderGone = await evalJs(cdp, `!document.getElementById('app-loader')`);
-      if (playExists && loaderGone) break;
+      if (hubExists && loaderGone) break;
       await sleep(150);
     }
 
-    // 2. Verify Dark Theme is default & colors are genuinely dark
-    const themeState = await evalJs(
+    // 2. Verify Dark Theme on 2-App Hub & enter App 1 (Sleep Watch) cleanly
+    const hubState = await evalJs(
       cdp,
       `(() => {
-        const card = document.querySelector('.card');
-        const bodyBg = getComputedStyle(document.body).backgroundColor;
-        const cardBg = card ? getComputedStyle(card).backgroundColor : '';
+        const portal = document.querySelector('.app-portal-card');
         return {
           theme: document.documentElement.dataset.theme,
-          bodyBg,
-          cardBg,
-          hasPlay: Boolean(document.getElementById('play-btn')),
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+          portalBg: portal ? getComputedStyle(portal).backgroundColor : '',
+          portalCount: document.querySelectorAll('.app-portal-card').length,
           hasDaily: Boolean(document.getElementById('claim-daily-btn')),
         };
       })()`
     );
-    assert.equal(themeState.theme, 'dark');
-    assert.equal(themeState.bodyBg, 'rgb(9, 14, 30)');
-    assert.equal(themeState.cardBg, 'rgb(20, 30, 59)');
-    assert.equal(themeState.hasPlay, true);
-    assert.equal(themeState.hasDaily, true);
+    assert.equal(hubState.theme, 'dark');
+    assert.equal(hubState.bodyBg, 'rgb(9, 14, 30)');
+    assert.equal(hubState.portalCount, 3, '3-App Portal should display all 3 apps cleanly');
+    assert.equal(hubState.hasDaily, true);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('mohalla-btn'))`), true);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('daily-raid-btn'))`), true);
+    await evalJs(cdp, `document.getElementById('mohalla-btn').click()`);
+    await waitForEl(cdp, 'mohalla-back-btn');
+    await evalJs(cdp, `document.querySelector('[data-city="Mumbai"]').click()`);
+    await sleep(60);
+    await evalJs(cdp, `document.getElementById('mohalla-back-btn').click()`);
+    await waitForEl(cdp, 'open-app-sleeper');
+    assert.match(await evalJs(cdp, `document.getElementById('mohalla-btn').textContent`), /Mumbai/);
 
-    // 3. Verify 10-Night Journey strip, Kannada/Hindi switcher, ad-banner safe spacing, Daily Bonus & Goal Pill
+    await evalJs(cdp, `document.getElementById('open-app-sleeper').click()`);
+    await waitForEl(cdp, 'play-btn');
+
+    const cardBg = await evalJs(cdp, `getComputedStyle(document.querySelector('.card')).backgroundColor`);
+    assert.equal(cardBg, 'rgba(16, 24, 48, 0.86)');
+
+    // 3. Verify 10-Night Journey strip, Hindi/Kannada switcher, ad-banner safe spacing, Daily Bonus & Goal Pill
     const langBtnText = await evalJs(cdp, `document.getElementById('menu-lang-btn')?.textContent?.trim()`);
-    assert.equal(langBtnText, 'ಕನ್ನಡ', 'Kannada edition should default to Kannada on fresh load');
+    assert.equal(langBtnText, '🇮🇳 हिं', 'App should default to Hindi first on fresh load');
     await evalJs(cdp, `document.getElementById('menu-lang-btn').click()`);
     await sleep(80);
     assert.equal(
       await evalJs(cdp, `document.getElementById('menu-lang-btn')?.textContent?.trim()`),
-      '🇮🇳 हिं'
+      'ಕನ್ನಡ'
     );
     await evalJs(cdp, `document.getElementById('menu-lang-btn').click()`);
     await sleep(80);
@@ -276,8 +288,11 @@ async function main() {
 
     await evalJs(cdp, `document.getElementById('claim-daily-btn').click()`);
     await sleep(100);
-    const goalVisible = await evalJs(cdp, `Boolean(document.querySelector('.goal-pill'))`);
-    assert.equal(goalVisible, true, 'Goal gradient pill should render after claiming daily bonus');
+    assert.equal(
+      await evalJs(cdp, `Boolean(document.getElementById('claim-daily-btn'))`),
+      false,
+      'Daily pill badge should disappear once claimed'
+    );
 
     // 3b. Verify Profile Modal, nickname persistence, Armory skin unlock & Night 2/4 launch
     await evalJs(
@@ -290,6 +305,8 @@ async function main() {
       })()`
     );
     await cdp.send('Page.reload', { ignoreCache: true });
+    await waitForEl(cdp, 'open-app-sleeper');
+    await evalJs(cdp, `document.getElementById('open-app-sleeper').click()`);
     await waitForEl(cdp, 'menu-profile-btn');
     await evalJs(cdp, `document.getElementById('menu-profile-btn').click()`);
     await waitForEl(cdp, 'profile-nickname-input');
@@ -311,15 +328,16 @@ async function main() {
       /ChappalBoss/
     );
     await cdp.send('Page.reload', { ignoreCache: true });
+    await waitForEl(cdp, 'open-app-sleeper');
+    await evalJs(cdp, `document.getElementById('open-app-sleeper').click()`);
     await waitForEl(cdp, 'menu-profile-btn');
     assert.match(
       await evalJs(cdp, `document.getElementById('menu-profile-btn').textContent`),
       /ChappalBoss/
     );
-    assert.match(
-      await evalJs(cdp, `document.querySelector('.card .subtitle').textContent`),
-      /Chappal Launcher/
-    );
+    // Keep Sleeper room clearly visible: verify slim card height leaves >= 400px canvas view above it
+    const dockTop = await evalJs(cdp, `document.querySelector('.slim-lobby-card').getBoundingClientRect().top`);
+    assert.ok(dockTop >= 420, `Slim Sleep Watch dock top (${dockTop}) must keep bedroom unobstructed above`);
 
     // Launch Night 2 (flashlight) & Night 4 (fan_wind) cleanly
     await evalJs(cdp, `document.getElementById('levels-btn').click()`);
@@ -352,7 +370,9 @@ async function main() {
     await sleep(100);
     assert.equal(await evalJs(cdp, `document.documentElement.dataset.theme`), 'dark');
 
-    // 5. Verify gameplay flow: 2D Sniper + 3D Electric Bat Chase -> Pause -> Menu
+    // 5. Enter App 1 (Sleep Watch) from Hub & verify gameplay flow: 2D Sniper + 3D Shoot & Bat
+    await evalJs(cdp, `document.getElementById('open-app-sleeper').click()`);
+    await waitForEl(cdp, 'play-btn');
     await evalJs(cdp, `document.getElementById('play-btn').click()`);
     await sleep(250);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-score'))`), true);
@@ -364,9 +384,13 @@ async function main() {
     await sleep(150);
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('play-btn'))`), true);
 
-    // 5b. Switch to Game 2 (3D Run & Bat), open All-Age Hero Avatar Gallery Modal, unlock Cyber Bhai, and launch 3D Chase
-    await evalJs(cdp, `document.getElementById('tab-runner-btn').click()`);
+    // 5b. Return to 2-App Hub via #back-hub-btn, open App 2 (3D Night Run), pick hero, shoot + jump + bat!
+    await evalJs(cdp, `document.getElementById('back-hub-btn').click()`);
+    await waitForEl(cdp, 'open-app-runner');
+    await evalJs(cdp, `document.getElementById('open-app-runner').click()`);
     await waitForEl(cdp, 'hero-picker-row');
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('showcase-3d')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('runner-canvas').classList.contains('hidden')`), true);
     await evalJs(cdp, `document.querySelector('.hero-chip[data-hero="kid"]').click()`);
     await sleep(60);
     assert.equal(
@@ -386,20 +410,68 @@ async function main() {
     await sleep(260);
     assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('runner-canvas').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hud-shoot-btn').classList.contains('hidden')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hud-bat-btn').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hud-jump-btn').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('runner-crosshair').classList.contains('hidden')`), true);
+    assert.match(await evalJs(cdp, `document.getElementById('hud-ammo-text').textContent`), /12\/12 · 23\/23/);
+    await evalJs(cdp, `document.getElementById('hud-shoot-btn').click()`);
+    await sleep(80);
+    assert.match(await evalJs(cdp, `document.getElementById('hud-ammo-text').textContent`), /11\/12 · 22\/23/);
+    await evalJs(cdp, `document.getElementById('hud-jump-btn').click()`);
     await evalJs(cdp, `document.getElementById('hud-bat-btn').click()`);
     await sleep(100);
     await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
     await sleep(120);
+    assert.equal(await evalJs(cdp, `document.getElementById('runner-crosshair').classList.contains('hidden')`), true);
     await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
     await sleep(150);
     assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-3d')`), false);
-    // Verify Game 2 stays on Runner tab cleanly & switch back cleanly to Game 1 (Sleep Watch)
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('showcase-3d')`), true);
+    // Verify Game 2 stays on 3D Runner lobby cleanly & switch cleanly back to Hub -> Game 3 (3D Home & City Hunt)
     await waitForEl(cdp, 'play-3d-btn');
-    await evalJs(cdp, `document.getElementById('tab-sleeper-btn').click()`);
-    await waitForEl(cdp, 'play-btn');
+    await evalJs(cdp, `document.getElementById('back-hub-btn').click()`);
+    await waitForEl(cdp, 'open-app-hunt');
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('showcase-3d')`), false);
 
-    // 6. Verify Desktop (1280x800) wide theater layout, light theme & language switch
+    // 5b. Verify App 3 (3D Home & Real City Hunt) Lobby, Bite 3/5 Toggle, City OSM & HUD
+    await evalJs(cdp, `document.getElementById('open-app-hunt').click()`);
+    await waitForEl(cdp, 'play-hunt-btn');
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('showcase-3d')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hunt-canvas').classList.contains('hidden')`), true);
+    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /3 Bites/);
+    await evalJs(cdp, `document.getElementById('hunt-bite-btn').click()`);
+    await waitForEl(cdp, 'hunt-bite-btn');
+    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /5 Bites/);
+    await evalJs(cdp, `document.getElementById('hunt-bite-btn').click()`);
+    await waitForEl(cdp, 'hunt-zone-city-btn');
+    await evalJs(cdp, `document.getElementById('hunt-zone-city-btn').click()`);
+    await waitForEl(cdp, 'play-hunt-btn');
+    assert.match(await evalJs(cdp, `document.getElementById('play-hunt-btn').textContent`), /HUNT 2/);
+    await evalJs(cdp, `document.getElementById('hunt-zone-home-btn').click()`);
+    await waitForEl(cdp, 'play-hunt-btn');
+    await evalJs(cdp, `document.getElementById('play-hunt-btn').click()`);
+    await sleep(220);
+    assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-hunt')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hunt-joy-pad').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hunt-compass'))`), true);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hunt-minimap'))`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hud-aim-btn').classList.contains('hidden')`), true);
+    assert.equal(await evalJs(cdp, `!document.getElementById('hud-timer').classList.contains('hidden')`), true);
+    assert.match(await evalJs(cdp, `document.getElementById('hud-hearts').textContent`), /🩸 0\/3/);
+    await evalJs(cdp, `document.getElementById('hud-aim-btn').click()`);
+    await sleep(60);
+    assert.equal(await evalJs(cdp, `document.getElementById('hud-aim-btn').classList.contains('is-active')`), true);
+    await evalJs(cdp, `document.getElementById('hud-bat-btn').click()`);
+    await sleep(60);
+    await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
+    await sleep(100);
+    await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
+    await waitForEl(cdp, 'play-hunt-btn');
+    await evalJs(cdp, `document.getElementById('back-hub-btn').click()`);
+    await waitForEl(cdp, 'open-app-sleeper');
+
+    // 6. Verify Desktop (1280x800) wide theater layout, interactive shortcut buttons & light theme
     await evalJs(cdp, `localStorage.clear()`);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
@@ -408,7 +480,7 @@ async function main() {
       mobile: false,
     });
     await cdp.send('Page.reload', { ignoreCache: true });
-    await waitForEl(cdp, 'play-btn');
+    await waitForEl(cdp, 'open-app-runner');
     const desktopState = await evalJs(
       cdp,
       `(() => ({
@@ -416,16 +488,24 @@ async function main() {
         bodyBg: getComputedStyle(document.body).backgroundColor,
         topBtnText: document.getElementById('desktop-theme-btn')?.textContent?.trim(),
         langBtnExists: Boolean(document.getElementById('desktop-lang-btn')),
+        hubBtnExists: Boolean(document.getElementById('top-hub-btn')),
+        shortcutBtnCount: document.querySelectorAll('#desktop-bottombar .shortcut-btn').length,
         stageWidth: Math.round(document.getElementById('stage-frame').getBoundingClientRect().width),
-        cardBg: getComputedStyle(document.querySelector('.card')).backgroundColor,
       }))()`
     );
     assert.equal(desktopState.theme, 'light');
     assert.equal(desktopState.bodyBg, 'rgb(246, 243, 234)');
-    assert.equal(desktopState.cardBg, 'rgb(255, 253, 248)');
     assert.equal(desktopState.topBtnText, 'Dark');
     assert.equal(desktopState.langBtnExists, true);
+    assert.equal(desktopState.hubBtnExists, true);
+    assert.ok(desktopState.shortcutBtnCount >= 6, 'Desktop footer should expose interactive shortcut buttons');
     assert.ok(desktopState.stageWidth >= 700, `Expected wide Desktop stage >= 700px, got ${desktopState.stageWidth}`);
+
+    // Also verify light lobby card background inside App 2
+    await evalJs(cdp, `document.getElementById('open-app-runner').click()`);
+    await waitForEl(cdp, 'play-3d-btn');
+    const lightCardBg = await evalJs(cdp, `getComputedStyle(document.querySelector('.card')).backgroundColor`);
+    assert.equal(lightCardBg, 'rgba(255, 253, 248, 0.91)');
 
     await evalJs(cdp, `document.getElementById('desktop-theme-btn').click()`);
     await sleep(100);
@@ -441,10 +521,10 @@ async function main() {
 
     console.log('E2E UI, loading screen, mobile dark + desktop light theme, and gameplay flow checks passed!');
   } finally {
-    try { cdp.close(); } catch {}
-    try { proc.kill('SIGKILL'); } catch {}
-    try { server.closeAllConnections?.(); server.close(); } catch {}
-    try { fs.rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}
+    try { cdp.close(); } catch { }
+    try { proc.kill('SIGKILL'); } catch { }
+    try { server.closeAllConnections?.(); server.close(); } catch { }
+    try { fs.rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { }
   }
 }
 

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F4F7FB"
+    android:background="#090E1E"
     android:fitsSystemWindows="true"
     android:orientation="vertical"
     android:padding="16dp">
@@ -18,11 +18,11 @@
             android:id="@+id/btnBackSettings"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:background="@drawable/bg_night_card"
+            android:background="@drawable/bg_night_card_dark"
             android:paddingHorizontal="14dp"
             android:text="← Back"
             android:textAllCaps="false"
-            android:textColor="#0369A1"
+            android:textColor="#38BDF8"
             android:textStyle="bold" />
 
         <TextView
@@ -31,7 +31,7 @@
             android:layout_weight="1"
             android:gravity="end"
             android:text="ANDROID SETTINGS"
-            android:textColor="#D97706"
+            android:textColor="#FBBF24"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -51,7 +51,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:padding="16dp">
@@ -66,7 +66,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="📳 Haptic Vibration Feedback"
-                        android:textColor="#0F172A"
+                        android:textColor="#F8FAFC"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
@@ -74,8 +74,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Crisp pulses on blaster shots, hits &amp; bites"
-                        android:textColor="#64748B"
+                        android:text="Crisp pulses on blaster shots, bat hits &amp; bites"
+                        android:textColor="#94A3B8"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -89,7 +89,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:orientation="vertical"
                 android:padding="16dp">
 
@@ -97,7 +97,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="📱 App &amp; Support"
-                    android:textColor="#0284C7"
+                    android:textColor="#38BDF8"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -107,7 +107,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:text="Machchhar: Raat ka Daaku\nPackage: com.mct.machchhar"
-                    android:textColor="#334155"
+                    android:textColor="#CBD5E1"
                     android:textSize="13sp" />
 
                 <Button
@@ -125,9 +125,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_night_card"
+                    android:background="@drawable/bg_night_card_dark"
                     android:text="✉️ CONTACT DEVELOPER SUPPORT"
-                    android:textColor="#0369A1"
+                    android:textColor="#38BDF8"
                     android:textStyle="bold" />
 
                 <Button
@@ -135,16 +135,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_night_card"
+                    android:background="@drawable/bg_night_card_dark"
                     android:text="📖 OPEN FIELD MANUAL"
-                    android:textColor="#B45309"
+                    android:textColor="#FBBF24"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_night_card"
+                android:background="@drawable/bg_night_card_dark"
                 android:orientation="vertical"
                 android:padding="16dp">
 
@@ -152,7 +152,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="🔒 Data &amp; Privacy"
-                    android:textColor="#B45309"
+                    android:textColor="#FBBF24"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
@@ -161,8 +161,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Your game progress, stars, coins, and badges are stored locally on your device. To reset save data anytime, clear storage in Android App Info or reinstall the app."
-                    android:textColor="#334155"
+                    android:text="Your game progress, stars, coins, heroes, and badges are stored locally on your device. Clear storage in Android App Info or uninstall anytime to reset save data."
+                    android:textColor="#CBD5E1"
                     android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
