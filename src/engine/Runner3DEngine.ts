@@ -15,11 +15,14 @@ import {
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
+import { assetKit, createKitMosquito } from './AssetKit';
+import { buildSkyDome, disposeSkyDome } from './SkyDome';
+import { getRunnerWorldPreset, type RunnerWorldPreset } from '../config/runnerWorlds';
 
 interface RunnerBug {
   mesh: THREE.Group;
-  wingL: THREE.Mesh;
-  wingR: THREE.Mesh;
+  wingL: THREE.Object3D;
+  wingR: THREE.Object3D;
   shieldRing?: THREE.Mesh;
   kind: 'normal' | 'tank' | 'singer' | 'boss';
   isChaser: boolean;
@@ -66,7 +69,11 @@ interface RunnerObstacle {
   x: number;
   z: number;
   halfW: number;
+  /** Half the obstacle's length along the road (cows and autos are long). */
+  halfD: number;
   jumpClearY: number;
+  /** What the player hit, for the hint text. */
+  kind?: 'cow' | 'auto_rickshaw' | 'barricade' | 'open_manhole';
 }
 
 interface SparkParticle {
@@ -155,6 +162,12 @@ export class Runner3DEngine {
   private neonSigns: THREE.Mesh[] = [];
   private overheadArches: THREE.Group[] = [];
   private trees: THREE.Group[] = [];
+  private roadsideProps: THREE.Object3D[] = [];
+  private worldPreset: RunnerWorldPreset = getRunnerWorldPreset(1);
+  private skyGroup: THREE.Group | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
+  private keyLight: THREE.DirectionalLight | null = null;
+  private rimLight: THREE.DirectionalLight | null = null;
   private curbstones: THREE.Mesh[] = [];
   private trackStripes: THREE.Mesh[] = [];
   private roadMat!: THREE.MeshStandardMaterial;
@@ -261,6 +274,10 @@ export class Runner3DEngine {
     this.buildEnvironment();
     this.heroId = storage.getSelectedCharacter();
     this.buildRunnerHero(this.heroId);
+    this.applyBiomeColors();
+    void assetKit.load().then((ok) => {
+      if (ok) this.applyBiomeColors(); // swap in Blender props once loaded
+    });
     this.bindEvents();
     this.resize();
     this.lastFrameAt = performance.now();
@@ -320,6 +337,9 @@ export class Runner3DEngine {
     const rim = new THREE.DirectionalLight(0x38bdf8, 0.75);
     rim.position.set(-8, 6, -12);
     this.scene.add(hemi, dir, rim);
+    this.hemiLight = hemi;
+    this.keyLight = dir;
+    this.rimLight = rim;
 
     // Night Starfield
     const starPositions = new Float32Array(260 * 3);
@@ -1136,61 +1156,73 @@ export class Runner3DEngine {
     this.spawnBug();
   }
 
+  /** Shows the world for a run level in the menu (no-op during a run). */
+  previewLevel(levelId: number): void {
+    if (this.phase !== 'menu') return;
+    this.level = getRunnerLevelConfig(levelId);
+    this.applyBiomeColors();
+  }
+
+  /** Dresses the street for the current level's setting (gully, monsoon, bazaar, blood moon). */
   private applyBiomeColors(): void {
-    const id = Math.max(1, this.level.id);
-    const palette = [
-      0x091024, 0x0b1630, 0x071b24, 0x160a2e, 0x260a1c, 0x0a1c36, 0x1d0e3a, 0x081726, 0x0c1b3b, 0x2a0919,
-    ];
-    const bgHex = palette[(id - 1) % palette.length];
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(bgHex);
-    } else {
-      this.scene.background = new THREE.Color(bgHex);
+    const preset = getRunnerWorldPreset(Math.max(1, this.level.id));
+    this.worldPreset = preset;
+
+    this.scene.background = new THREE.Color(preset.skyHex);
+    this.scene.fog = new THREE.FogExp2(preset.fogHex, preset.fogDensity);
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(preset.hemiSkyHex);
+      this.hemiLight.groundColor.setHex(preset.hemiGroundHex);
+      this.hemiLight.intensity = preset.hemiIntensity;
     }
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.setHex(bgHex);
-    } else {
-      this.scene.fog = new THREE.FogExp2(bgHex, 0.017);
+    if (this.keyLight) {
+      this.keyLight.color.setHex(preset.keyHex);
+      this.keyLight.intensity = preset.keyIntensity;
+    }
+    if (this.rimLight) {
+      this.rimLight.color.setHex(preset.rimHex);
+      this.rimLight.intensity = preset.rimIntensity;
     }
 
-    // Distinct City Zones per Run Level: Terrace / Monsoon / Bazaar / Flyover / Boss Citadel
-    const isMonsoon = id === 3 || id === 8;
-    const isBazaar = id === 4 || id === 7 || id === 9;
-    const isFlyover = id === 6 || id === 8 || id === 9;
-    const isCitadel = id === 5 || id === 10;
+    if (this.skyGroup) {
+      this.scene.remove(this.skyGroup);
+      disposeSkyDome(this.skyGroup);
+    }
+    this.skyGroup = buildSkyDome({
+      skyHex: preset.skyHex,
+      fogHex: preset.fogHex,
+      radius: 140,
+      moonHex: preset.moonHex,
+      moonSize: preset.moonSize,
+      moonHeight: preset.moonHeight,
+    });
+    this.scene.add(this.skyGroup);
 
-    // 1. Road Surface Sheen (glossy wet asphalt in Monsoon/Thunder, dry crisp tarmac otherwise)
-    this.roadMat.roughness = isMonsoon ? 0.24 : 0.72;
-    this.roadMat.metalness = isMonsoon ? 0.36 : 0.08;
+    // 1. Road surface: glossy wet asphalt in the monsoon, dry tarmac otherwise
+    this.roadMat.roughness = preset.wetRoad ? 0.24 : 0.72;
+    this.roadMat.metalness = preset.wetRoad ? 0.36 : 0.08;
 
-    // 2. Side Rail Neon Tint per Biome
-    const railColor = isCitadel ? 0xf43f5e : isBazaar ? 0xe879f9 : isMonsoon ? 0x22d3ee : 0x38bdf8;
-    this.railMat.color.setHex(railColor);
-    this.railMat.emissive.setHex(railColor);
+    // 2. Kerb guide strips in the setting's colour
+    this.railMat.color.setHex(preset.railHex);
+    this.railMat.emissive.setHex(preset.railHex);
 
-    // 3. Building Facade Style & City Skyline Height
+    // 3. Building facades and skyline height
     const bMaps = this.textures?.buildingMaps ?? [];
-    const targetMapIdx = isCitadel ? 3 : isBazaar ? 2 : isFlyover || isMonsoon ? 1 : 0;
-    const skyscraperScaleY = isCitadel || isFlyover ? 1.38 : isBazaar ? 1.12 : 1.0;
     for (let i = 0; i < this.buildings.length; i++) {
-      this.buildings[i].scale.y = skyscraperScaleY;
+      this.buildings[i].scale.y = preset.skylineScale;
       const mat = this.buildingMats[i];
-      if (mat && bMaps[targetMapIdx]) {
-        mat.map = bMaps[targetMapIdx];
+      if (mat && bMaps[preset.facade]) {
+        mat.map = bMaps[preset.facade];
         mat.needsUpdate = true;
       }
     }
 
-    // 4. Neon Shop Signs (Bazaar, Disco, Voltage, Boss Finale) & Overhead Skyway Arches (Flyover, Boss)
-    for (const sign of this.neonSigns) {
-      sign.visible = isBazaar || isCitadel;
-    }
-    for (const arch of this.overheadArches) {
-      arch.visible = isFlyover || isCitadel;
-    }
+    // 4. Neon shop signs and overhead flyover arches
+    for (const sign of this.neonSigns) sign.visible = preset.neonSigns;
+    for (const arch of this.overheadArches) arch.visible = preset.overheadArches;
 
-    // 5. Animated Weather Particles (Monsoon Rain or Citadel Embers)
-    this.weatherMode = isMonsoon ? 'rain' : isCitadel ? 'embers' : 'none';
+    // 5. Weather particles
+    this.weatherMode = preset.weather;
     this.weatherPoints.visible = this.weatherMode !== 'none';
     const wMat = this.weatherPoints.material as THREE.PointsMaterial;
     if (this.weatherMode === 'rain') {
@@ -1201,6 +1233,28 @@ export class Runner3DEngine {
       wMat.color.setHex(0xfbbf24);
       wMat.size = 0.22;
       wMat.opacity = 0.85;
+    }
+
+    // 6. Roadside props from the Blender kit along both pavements
+    this.buildRoadsideProps(preset);
+  }
+
+  private buildRoadsideProps(preset: RunnerWorldPreset): void {
+    for (const p of this.roadsideProps) this.scene.remove(p);
+    this.roadsideProps = [];
+    if (!assetKit.isReady()) return;
+    for (let i = 0; i < 7; i++) {
+      const z = -13 - i * 16;
+      for (const side of [-1, 1]) {
+        const name = preset.roadside[(i * 2 + (side > 0 ? 1 : 0)) % preset.roadside.length];
+        const prop = assetKit.clone(name);
+        if (!prop) continue;
+        // Autos park along the kerb; everything else faces the road.
+        prop.rotation.y = name === 'auto_rickshaw' ? (side > 0 ? 0 : Math.PI) : side > 0 ? -Math.PI / 2 : Math.PI / 2;
+        prop.position.set(side * (name === 'auto_rickshaw' ? 5.3 : 5.6), 0.17, z);
+        this.scene.add(prop);
+        this.roadsideProps.push(prop);
+      }
     }
   }
 
@@ -1240,6 +1294,8 @@ export class Runner3DEngine {
             ? this.bugMatTank
             : this.bugMatNormal;
 
+    const kitBug = createKitMosquito(kind, scale, this.bugEyeGoldMat);
+    if (kitBug) g.add(kitBug.root);
     const abdomen = new THREE.Mesh(this.bugBodyGeo, bodyMat);
     abdomen.scale.set(0.75 * scale, 0.72 * scale, 1.55 * scale);
     g.add(abdomen);
@@ -1281,6 +1337,9 @@ export class Runner3DEngine {
     wingR.scale.setScalar(scale);
     wingR.position.set(0.4 * scale, 0.24 * scale, 0);
     g.add(wingL, wingR);
+    if (kitBug) {
+      g.remove(abdomen, head, proboscis, eL, eR, wingL, wingR); // Blender mosquito replaces the built-in one
+    }
 
     const x = kind === 'boss' ? 0 : (Math.random() - 0.5) * 5.6;
     const y = kind === 'boss' ? 2.15 : 1.25 + Math.random() * 0.7;
@@ -1291,8 +1350,8 @@ export class Runner3DEngine {
     const hp = kind === 'boss' ? 8 : kind === 'tank' ? 2 : 1;
     const bug: RunnerBug = {
       mesh: g,
-      wingL,
-      wingR,
+      wingL: kitBug?.wingL ?? wingL,
+      wingR: kitBug?.wingR ?? wingR,
       shieldRing,
       kind,
       isChaser: false,
@@ -1333,7 +1392,30 @@ export class Runner3DEngine {
       return;
     }
 
-    // Varied Road Obstacles (all jumpable when jumpY >= 0.72!)
+    // Street obstacles from the Blender kit: jump barricades and open drains, switch lanes around cows and autos.
+    if (assetKit.isReady()) {
+      const pool = this.worldPreset.obstacles;
+      const kind = pool[Math.floor(Math.random() * pool.length)];
+      const spec = {
+        cow: { halfW: 0.42, halfD: 1.05, jumpClearY: 99 },
+        auto_rickshaw: { halfW: 0.72, halfD: 1.35, jumpClearY: 99 },
+        barricade: { halfW: 0.62, halfD: 0.4, jumpClearY: 0.7 },
+        open_manhole: { halfW: 0.5, halfD: 0.55, jumpClearY: 0.3 },
+      }[kind];
+      const prop = assetKit.clone(kind);
+      if (prop) {
+        // Cows wander either way; autos come at you head-on.
+        prop.rotation.y = kind === 'cow' ? (Math.random() < 0.5 ? 0 : Math.PI) : kind === 'auto_rickshaw' ? Math.PI : 0;
+        const holder = new THREE.Group();
+        holder.add(prop);
+        holder.position.set(laneX, 0, -52);
+        this.scene.add(holder);
+        this.obstacles.push({ mesh: holder, x: laneX, z: -52, kind, ...spec });
+        return;
+      }
+    }
+
+    // Built-in obstacles (all jumpable when jumpY >= 0.72!)
     const g = new THREE.Group();
     const variant = Math.random();
     let halfW = 0.52;
@@ -1372,7 +1454,7 @@ export class Runner3DEngine {
 
     g.position.set(laneX, 0, -52);
     this.scene.add(g);
-    this.obstacles.push({ mesh: g, x: laneX, z: -52, halfW, jumpClearY });
+    this.obstacles.push({ mesh: g, x: laneX, z: -52, halfW, halfD: 0.72, jumpClearY });
   }
 
   private spawnSparks(x: number, y: number, z: number, color: number, count: number): void {
@@ -1419,6 +1501,7 @@ export class Runner3DEngine {
     }
 
     if (this.renderer) {
+      if (this.skyGroup) this.skyGroup.position.copy(this.camera.position);
       this.renderer.render(this.scene, this.camera);
     }
     this.rafId = requestAnimationFrame(this.loop);
@@ -1483,6 +1566,10 @@ export class Runner3DEngine {
     for (const t of this.trees) {
       t.position.z += speed * dt;
       if (t.position.z > 12) t.position.z -= 112;
+    }
+    for (const p of this.roadsideProps) {
+      p.position.z += speed * dt;
+      if (p.position.z > 12) p.position.z -= 112;
     }
     if (this.weatherPoints.visible) {
       const posAttr = this.weatherPoints.geometry.attributes.position as THREE.BufferAttribute;
@@ -1759,7 +1846,7 @@ export class Runner3DEngine {
       o.z += this.runSpeed * dt;
       o.mesh.position.z = o.z;
       if (
-        Math.abs(o.z) < 0.72 &&
+        Math.abs(o.z) < o.halfD &&
         Math.abs(o.x - this.playerX) < o.halfW + 0.34 &&
         this.jumpY < o.jumpClearY &&
         this.hurtFlashTimer <= 0

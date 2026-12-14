@@ -162,6 +162,14 @@ LEAF = mat("tulsi_leaf", hexrgb(0x3f8f3a), rough=0.8)
 TIN = mat("tin_sheet", hexrgb(0x7d8a8f), rough=0.5, metal=0.5)
 BULB = mat("bulb_warm", hexrgb(0xffd27a), rough=0.3, emit=hexrgb(0xffb347), emit_strength=8.0)
 STEEL = mat("kettle_steel", hexrgb(0xb8bec6), rough=0.3, metal=0.85)
+COW_HIDE = mat("cow_hide", hexrgb(0xe8e1d3), rough=0.85)
+COW_DARK = mat("cow_dark", hexrgb(0x3a3430), rough=0.8)
+HORN = mat("cow_horn", hexrgb(0xb08a5a), rough=0.6)
+BARRICADE_Y = mat("barricade_yellow", hexrgb(0xf2c230), rough=0.55)
+BARRICADE_K = mat("barricade_black", hexrgb(0x1a1a1a), rough=0.6)
+REFLECTOR = mat("reflector_red", hexrgb(0xff3b30), rough=0.3, emit=hexrgb(0xff3b30), emit_strength=2.5)
+CONCRETE = mat("concrete", hexrgb(0x8a8c90), rough=0.95)
+HOLE = mat("manhole_dark", hexrgb(0x050506), rough=1.0)
 
 
 # ---------------------------------------------------------------- assets
@@ -299,6 +307,47 @@ def build_chai_tapri():
     join("chai_tapri", p)
 
 
+def build_cow():
+    # A white zebu standing along the road (head toward Blender +Y = three.js -Z). ~2 m long, 1.4 m tall.
+    p = [sphere(0.5, (0, 0, 1.08), COW_HIDE, scale=(0.62, 1.8, 0.78)),        # barrel body
+         sphere(0.26, (0, 0.55, 1.42), COW_HIDE, scale=(1.0, 1.1, 0.9)),       # hump
+         sphere(0.2, (0, 0.98, 1.25), COW_HIDE, scale=(0.9, 1.2, 0.9)),        # neck
+         sphere(0.2, (0, 1.25, 1.24), COW_HIDE, scale=(0.75, 1.7, 0.85)),     # long face
+         sphere(0.1, (0, 1.5, 1.12), COW_DARK, scale=(1.1, 0.8, 0.8)),         # muzzle
+         sphere(0.13, (0, 0.95, 0.82), COW_HIDE, scale=(0.9, 1.3, 1.3))]       # dewlap
+    for sx in (-1, 1):
+        p.append(cone(0.045, 0.012, 0.3, (sx * 0.15, 1.12, 1.48), HORN, rot=(math.radians(-25), sx * math.radians(30), 0), verts=6))
+        p.append(sphere(0.07, (sx * 0.2, 1.2, 1.3), COW_HIDE, scale=(1.6, 0.6, 0.5), segs=8, rings=5))  # ears
+        p.append(sphere(0.03, (sx * 0.12, 1.36, 1.3), COW_DARK, segs=6, rings=4))                     # eyes
+        for sy in (-0.55, 0.55):
+            p.append(limb((sx * 0.18, sy, 0.85), (sx * 0.18, sy, 0.08), 0.06, COW_HIDE))
+            p.append(cyl(0.065, 0.1, (sx * 0.18, sy, 0.05), COW_DARK, verts=8))                       # hooves
+    p.append(limb((0, -0.85, 1.15), (0, -1.0, 0.55), 0.03, COW_HIDE))                                  # tail
+    p.append(sphere(0.06, (0, -1.0, 0.5), COW_DARK, segs=6, rings=4))
+    join("cow", p)
+
+
+def build_barricade():
+    # Police barricade across one lane: striped bar on two A-frame legs. ~1.2 m wide, 0.9 m tall.
+    p = []
+    for i in range(6):
+        p.append(box((0.2, 0.08, 0.2), (-0.5 + i * 0.2, 0, 0.78), BARRICADE_Y if i % 2 == 0 else BARRICADE_K))
+    p.append(box((1.2, 0.06, 0.08), (0, 0, 0.42), BARRICADE_Y))
+    for sx in (-1, 1):
+        p.append(limb((sx * 0.55, 0, 0.88), (sx * 0.55, 0.3, 0.0), 0.03, BARRICADE_K))
+        p.append(limb((sx * 0.55, 0, 0.88), (sx * 0.55, -0.3, 0.0), 0.03, BARRICADE_K))
+        p.append(sphere(0.045, (sx * 0.45, -0.05, 0.8), REFLECTOR, segs=8, rings=5))
+    join("barricade", p)
+
+
+def build_open_manhole():
+    # An open drain in the road: concrete ring, dark hole, lifted lid leaning beside it.
+    p = [cyl(0.55, 0.06, (0, 0, 0.03), CONCRETE, verts=20),
+         cyl(0.42, 0.065, (0, 0, 0.035), HOLE, verts=20),
+         cyl(0.44, 0.04, (0.62, 0.0, 0.3), IRON, rot=(0, math.radians(70), 0), verts=18)]
+    join("open_manhole", p)
+
+
 def main():
     build_mosquito()
     build_auto_rickshaw()
@@ -307,6 +356,9 @@ def main():
     build_water_tank()
     build_tulsi_planter()
     build_chai_tapri()
+    build_cow()
+    build_barricade()
+    build_open_manhole()
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=OUT_PATH,

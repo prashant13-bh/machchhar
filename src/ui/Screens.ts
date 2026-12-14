@@ -1,4 +1,5 @@
 import { getHuntWorldPreset } from '../config/huntWorlds';
+import { getRunnerWorldPreset } from '../config/runnerWorlds';
 import { getStrings } from '../config/i18n';
 import {
   BOOSTER_COSTS,
@@ -1185,6 +1186,7 @@ export class UIController {
       this.setActiveMode('hunt3d', true);
     } else if (isRunner && this.runner3dEngine) {
       this.runner3dEngine.setHeroCharacter(save.selectedCharacter);
+      this.runner3dEngine.previewLevel(activeLevel);
       this.setActiveMode('runner3d', true);
     } else {
       this.setActiveMode('sniper', false);
@@ -1212,7 +1214,7 @@ export class UIController {
         ? `${this.escapeHtml(huntWorld)}, ${this.escapeHtml(cityBp.city)}`
         : this.escapeHtml(huntWorld)
       : isRunner
-        ? `${this.escapeHtml(heroName.split('·')[0].trim())} in ${this.escapeHtml(activeCfg.name.replace(/^Run \d+:\s*/, ''))}`
+        ? `Run ${activeLevel}: ${this.escapeHtml(getRunnerWorldPreset(activeLevel).label)}, with ${this.escapeHtml(heroName.split('·')[0].trim())}`
         : this.escapeHtml(plain(t.nightNames[activeLevel] ?? activeCfg.name));
     const roleNote = activeCfg.role === 'boss' ? ' Boss level.' : activeCfg.role === 'spike' ? ' Harder than usual.' : '';
     const goalLine = `${activeCfg.targetKills} mosquitoes, ${activeCfg.bulletBudget} bullets${isHunt ? `, ${activeCfg.timeLimitSec} seconds` : ''}.${roleNote}`;

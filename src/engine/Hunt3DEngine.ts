@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { getHuntLevelConfig, type LevelConfig } from '../config/levels';
 import { getHuntWorldPreset, type HuntWorldPreset } from '../config/huntWorlds';
-import { assetKit } from './AssetKit';
+import { assetKit, createKitMosquito } from './AssetKit';
+import { buildSkyDome } from './SkyDome';
 import type { RunnerCharacterId } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
@@ -115,7 +116,7 @@ export class Hunt3DEngine {
   private isMoving = false;
   private biteCooldown = 0;
 
-  // Combat, Weapons, ADS Scope & PUBG Safe Zone
+  // Combat, Weapons, ADS Scope & net zone
   private weaponKind: 'blaster' | 'shotgun' | 'carbine' = 'blaster';
   private adsZoom = false;
   private swingTimer = 0;
@@ -200,8 +201,6 @@ export class Hunt3DEngine {
   });
   private eyeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
   private eyeGoldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-  // Tinted body materials for Blender-kit mosquitoes, created on first use per kind.
-  private kitBodyMats = new Map<string, THREE.Material>();
 
   // World look for the current stage (sky, fog, weather, torch).
   private loadedStageId = 1;
@@ -476,46 +475,16 @@ export class Hunt3DEngine {
     }
   }
 
-  /** Gradient sky dome (zenith = sky colour, horizon = fog colour) plus the moon. */
+  /** Gradient sky dome plus the moon, in tonight's colours. */
   private addSkyDome(preset: HuntWorldPreset): void {
-    const geo = new THREE.SphereGeometry(160, 24, 12);
-    const pos = geo.getAttribute('position');
-    const colors = new Float32Array(pos.count * 3);
-    const top = new THREE.Color(preset.skyHex);
-    const horizon = new THREE.Color(preset.fogHex);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const t = THREE.MathUtils.clamp(pos.getY(i) / 160, 0, 1);
-      c.copy(horizon).lerp(top, Math.pow(t, 0.55));
-      colors.set([c.r, c.g, c.b], i * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const sky = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
-    );
-    sky.renderOrder = -10;
-    const group = new THREE.Group();
-    group.add(sky);
-    if (preset.moonHex !== undefined) {
-      const elev = (preset.moonHeight ?? 0.35) * (Math.PI / 2);
-      const moon = new THREE.Mesh(
-        new THREE.CircleGeometry(preset.moonSize ?? 6, 32),
-        new THREE.MeshBasicMaterial({ color: preset.moonHex, fog: false, depthWrite: false })
-      );
-      const dist = 150;
-      moon.position.set(Math.cos(elev) * dist * 0.6, Math.sin(elev) * dist, -Math.cos(elev) * dist * 0.8);
-      moon.lookAt(0, 0, 0);
-      moon.renderOrder = -9;
-      const halo = new THREE.Mesh(
-        new THREE.CircleGeometry((preset.moonSize ?? 6) * 2.2, 32),
-        new THREE.MeshBasicMaterial({ color: preset.moonHex, transparent: true, opacity: 0.12, fog: false, depthWrite: false })
-      );
-      halo.position.copy(moon.position).multiplyScalar(1.01);
-      halo.lookAt(0, 0, 0);
-      halo.renderOrder = -9;
-      group.add(halo, moon);
-    }
+    const group = buildSkyDome({
+      skyHex: preset.skyHex,
+      fogHex: preset.fogHex,
+      radius: 160,
+      moonHex: preset.moonHex,
+      moonSize: preset.moonSize,
+      moonHeight: preset.moonHeight,
+    });
     this.scene.add(group);
     this.weatherFx.push(group);
     this.skyGroup = group;
@@ -1101,7 +1070,7 @@ export class Hunt3DEngine {
             ? this.bugMatTank
             : this.bugMatNormal;
 
-    const kitBug = this.buildKitMosquito(kind, sc);
+    const kitBug = createKitMosquito(kind, sc, this.eyeGoldMat);
     if (kitBug) {
       g.add(kitBug.root);
     }
@@ -1171,57 +1140,6 @@ export class Hunt3DEngine {
     if (kind === 'boss') {
       this.bossBug = bug;
     }
-  }
-
-  /**
-   * Blender-kit mosquito: striped body, glowing eyes, translucent wings that the
-   * simulation flaps through wingL/wingR. Returns null until the kit has loaded.
-   */
-  private buildKitMosquito(
-    kind: HuntBug['kind'],
-    sc: number
-  ): { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D } | null {
-    const body = assetKit.clone('mosq_body');
-    const eyes = assetKit.clone('mosq_eyes');
-    const wingL = assetKit.clone('mosq_wing');
-    const wingR = assetKit.clone('mosq_wing');
-    if (!body || !eyes || !wingL || !wingR) return null;
-
-    const tint: Record<string, number> = { singer: 0x9d2bb5, tank: 0xb5541f, boss: 0x7a0f1f };
-    if (tint[kind]) {
-      let bodyMat = this.kitBodyMats.get(kind);
-      body.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        const m = mesh.material as THREE.MeshStandardMaterial | undefined;
-        if (!mesh.isMesh || !m || m.name !== 'mosq_body') return;
-        if (!bodyMat) {
-          const tinted = m.clone();
-          tinted.color.setHex(tint[kind]);
-          if (kind === 'tank') tinted.metalness = 0.55;
-          bodyMat = tinted;
-          this.kitBodyMats.set(kind, tinted);
-        }
-        mesh.material = bodyMat;
-      });
-    }
-    if (kind === 'boss') {
-      eyes.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.isMesh) mesh.material = this.eyeGoldMat;
-      });
-    }
-
-    const root = new THREE.Group();
-    const s = sc * 1.15;
-    root.scale.setScalar(s);
-    wingL.position.set(0.05, 0.14, -0.04);
-    wingR.position.set(-0.05, 0.14, -0.04);
-    wingR.scale.x = -1;
-    root.add(body, eyes, wingL, wingR);
-    root.traverse((o) => {
-      o.userData.kitShared = true;
-    });
-    return { root, wingL, wingR };
   }
 
   private spawnPickup(forceKind?: HuntPickup['kind']): void {

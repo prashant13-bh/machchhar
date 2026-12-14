@@ -424,16 +424,16 @@ export function getLevelConfig(levelId: number): LevelConfig {
 export const TOTAL_RUNNER_LEVELS = 10;
 
 const RUNNER_BIOMES = [
-  'Hostel Hallway Dash',
-  'Midnight Terrace Run',
-  'Monsoon Alley Blitz',
+  'Gully Market Dash',
+  'Chai Corner Sprint',
+  'Monsoon Alley',
   'Neon Bazaar Sprint',
-  'Warden Courtyard Boss',
-  'Moonlit Flyover Chase',
-  'Disco Boulevard Dash',
-  'Thunder Overpass Run',
-  'Voltage Skybridge',
-  'Emperor Skywalk Finale',
+  'Blood Moon Chase',
+  'Monsoon Flyover',
+  'Bazaar After Dark',
+  'Thunder Flyover',
+  'Neon Skybridge',
+  "The Emperor's Last Run",
 ];
 
 export function getRunnerLevelConfig(stageId: number): LevelConfig {
@@ -446,11 +446,11 @@ export function getRunnerLevelConfig(stageId: number): LevelConfig {
     id: safeId,
     name: `Run ${safeId}: ${title}`,
     subtitle: isBoss
-      ? '3D BOSS CHASE! Shoot down incoming swarms, jump hazards & zap chasers!'
-      : 'Steer lanes, tap to SHOOT plasma bolts, swipe UP to jump, & ⚡ BAT close pests!',
+      ? 'Boss chase. Shoot the swarm, dodge the traffic and zap the chasers.'
+      : 'Switch lanes around cows and autos, jump barricades and open drains, and shoot the swarm.',
     twistLabel: isBoss
-      ? '👑 Boss Chase · Tap to Shoot · ⚡ Shockwave!'
-      : '🔫 Tap to Shoot · ⬆️ Jump · ⚡ Space/Bat Close Pests!',
+      ? 'Boss chase: shoot, dodge, shockwave'
+      : 'Tap to shoot, swipe up to jump, bat close mosquitoes',
     playStyle: 'runner3d',
     mechanic: 'classic',
     role: isBoss ? 'boss' : isSpike ? 'spike' : safeId === 1 ? 'onboarding' : 'relief',

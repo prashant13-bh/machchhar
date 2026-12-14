@@ -17,7 +17,10 @@ export type KitAssetName =
   | 'desert_cooler'
   | 'water_tank'
   | 'tulsi_planter'
-  | 'chai_tapri';
+  | 'chai_tapri'
+  | 'cow'
+  | 'barricade'
+  | 'open_manhole';
 
 export const KIT_URL = 'models/mohalla-kit.glb';
 
@@ -79,3 +82,60 @@ class AssetKit {
 }
 
 export const assetKit = new AssetKit();
+
+export type KitMosquitoKind = 'normal' | 'singer' | 'tank' | 'boss';
+
+const KIND_TINT: Partial<Record<KitMosquitoKind, number>> = { singer: 0x9d2bb5, tank: 0xb5541f, boss: 0x7a0f1f };
+const tintedBodies = new Map<KitMosquitoKind, THREE.Material>();
+
+/**
+ * Blender-kit mosquito shared by the Hunt and the Runner: striped body, glowing eyes and two
+ * translucent wings (hinged at the body, flap them with rotation.z). Head points along +Z.
+ * Returns null until the kit has loaded, so callers keep their built-in mosquito.
+ */
+export function createKitMosquito(
+  kind: KitMosquitoKind,
+  scale: number,
+  bossEyeMaterial?: THREE.Material
+): { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D } | null {
+  const body = assetKit.clone('mosq_body');
+  const eyes = assetKit.clone('mosq_eyes');
+  const wingL = assetKit.clone('mosq_wing');
+  const wingR = assetKit.clone('mosq_wing');
+  if (!body || !eyes || !wingL || !wingR) return null;
+
+  const tint = KIND_TINT[kind];
+  if (tint !== undefined) {
+    body.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+      if (!mesh.isMesh || !m || m.name !== 'mosq_body') return;
+      let tinted = tintedBodies.get(kind);
+      if (!tinted) {
+        const c = m.clone();
+        c.color.setHex(tint);
+        if (kind === 'tank') c.metalness = 0.55;
+        tinted = c;
+        tintedBodies.set(kind, c);
+      }
+      mesh.material = tinted;
+    });
+  }
+  if (kind === 'boss' && bossEyeMaterial) {
+    eyes.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) mesh.material = bossEyeMaterial;
+    });
+  }
+
+  const root = new THREE.Group();
+  root.scale.setScalar(scale * 1.15);
+  wingL.position.set(0.05, 0.14, -0.04);
+  wingR.position.set(-0.05, 0.14, -0.04);
+  wingR.scale.x = -1;
+  root.add(body, eyes, wingL, wingR);
+  root.traverse((o) => {
+    o.userData.kitShared = true;
+  });
+  return { root, wingL, wingR };
+}
