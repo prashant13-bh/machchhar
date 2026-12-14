@@ -823,14 +823,14 @@ export class StorageService {
    */
   getNextGoalHint(): string {
     if (!this.data.achievements.includes('first_swat')) {
-      return 'Next Trophy: Blast 1 mosquito (+10 🪙)';
+      return 'Next Trophy: Blast 1 mosquito (+10 coins)';
     }
     if (!this.data.achievements.includes('singer_5')) {
       const done = Math.min(5, this.data.singersSilenced);
-      return `Mic Dropper: ${done}/5 DJ Singers silenced (+10 🪙)`;
+      return `Mic Dropper: ${done}/5 DJ Singers silenced (+10 coins)`;
     }
     if (!this.data.achievements.includes('king_slayer')) {
-      return 'King Slayer: Defeat Boss on Night 5 (+10 🪙)';
+      return 'King Slayer: Defeat Boss on Night 5 (+10 coins)';
     }
     return `Campaign Mastery: ${this.getTotalStars()}/30 ★ Stars`;
   }

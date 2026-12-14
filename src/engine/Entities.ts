@@ -19,7 +19,7 @@ export const LAYOUT = {
   /** Wall picture frame group. */
   frame: { dx: 400, dy: -36 },
   /** Ceiling fan hub. */
-  fan: { x: 480, y: 26 },
+  fan: { x: 480, y: 84 }, // hangs low enough to clear the top HUD bar
   /** Chhotu's shoulder (rifle pivot): standing right of the nightstand. */
   gunPivot: { x: 790, y: 404 },
   /** Grandpa's face (bite target). Portrait (210, 562) + bed offset. */

@@ -2893,3 +2893,18 @@ body.mode-3d .hud-center-info.hud-center-info {
     animation: none;
   }
 }
+
+/* Landscape 2D room: keep the level label in the empty floor corner, off the bed */
+body:not(.mode-3d) .hud-center-info {
+  left: calc(12px + env(safe-area-inset-left));
+  transform: none;
+  align-items: flex-start;
+  max-width: 34vw;
+}
+body:not(.mode-3d) .hud-mechanic-pill {
+  max-width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -410,7 +410,9 @@ export class CartoonRenderer {
     ctx.save();
     ctx.translate(LAYOUT.fan.x, LAYOUT.fan.y);
     ctx.fillStyle = '#334155';
-    ctx.fillRect(-3, -26, 6, 24);
+    ctx.fillRect(-3, -LAYOUT.fan.y - 4, 6, LAYOUT.fan.y + 2); // down-rod from the ceiling
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-7, -12, 14, 8); // motor housing
     if (fanTurbo) {
       ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
       ctx.beginPath();

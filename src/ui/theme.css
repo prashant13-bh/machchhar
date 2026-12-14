@@ -1,0 +1,447 @@
+/* =====================================================================
+   Machchhar menu theme ("night room")
+   Colours are taken from the game's own bedroom: night-indigo walls,
+   the bedside-lamp yellow, cotton-white text. One accent per game.
+   Rules: solid buttons with a pressed edge (no gradients, no glow),
+   opaque panels (no blur), plain text for facts (no pill badges),
+   sentence case, motion only when the player does something.
+   ===================================================================== */
+
+:root {
+  --ui-font: 'Baloo 2', 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+
+  --ui-base: #12162b;      /* night wall */
+  --ui-surface: #1a2040;   /* panel */
+  --ui-raised: #242b55;    /* control on a panel */
+  --ui-line: #343c6c;
+  --ui-text: #eef0f6;      /* cotton */
+  --ui-dim: #a3abc6;
+
+  --ui-sleep: #f4c84a;     /* bedside lamp */
+  --ui-sleep-edge: #b4861a;
+  --ui-run: #3ecf8e;       /* street sign green */
+  --ui-run-edge: #208a5c;
+  --ui-hunt: #6fb1f2;      /* moonlit sky */
+  --ui-hunt-edge: #3a77b8;
+  --ui-on-accent: #161a30;
+}
+
+[data-theme='light'] {
+  --ui-base: #e9ecf5;
+  --ui-surface: #ffffff;
+  --ui-raised: #eef0f7;
+  --ui-line: #d3d8e8;
+  --ui-text: #1a2040;
+  --ui-dim: #5a6283;
+}
+
+body {
+  font-family: var(--ui-font);
+}
+
+/* ---------- Buttons ---------- */
+.ui-btn {
+  --btn: var(--ui-sleep);
+  --btn-edge: var(--ui-sleep-edge);
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--ui-on-accent);
+  font: 700 16px/1 var(--ui-font);
+  padding: 12px 18px 10px;
+  min-height: 44px;
+  cursor: pointer;
+  box-shadow: 0 4px 0 var(--btn-edge);
+  transform: translateY(0);
+  transition: transform 0.06s ease-out, box-shadow 0.06s ease-out;
+  pointer-events: auto;
+}
+.ui-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--btn-edge);
+}
+.ui-btn:focus-visible,
+.ui-textbtn:focus-visible,
+.ui-seg button:focus-visible {
+  outline: 2px solid var(--ui-text);
+  outline-offset: 3px;
+}
+.ui-btn--run { --btn: var(--ui-run); --btn-edge: var(--ui-run-edge); }
+.ui-btn--hunt { --btn: var(--ui-hunt); --btn-edge: var(--ui-hunt-edge); }
+.ui-btn--small { font-size: 13px; min-height: 34px; padding: 8px 12px 6px; }
+.ui-btn--play { width: 100%; font-size: 19px; min-height: 52px; }
+
+.ui-textbtn {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 6px 2px;
+  color: var(--ui-dim);
+  font: 600 14px/1.2 var(--ui-font);
+  text-decoration: underline;
+  text-decoration-color: var(--ui-line);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.ui-textbtn strong { color: var(--ui-text); font-weight: 700; }
+.ui-textbtn:hover,
+.ui-textbtn.is-ready { color: var(--ui-text); text-decoration-color: currentColor; }
+.ui-textbtn.is-ready strong { color: var(--ui-sleep); }
+
+/* ---------- Hub ---------- */
+.hub-backdrop.ui-hub {
+  background: var(--ui-base);
+  backdrop-filter: none;
+}
+.ui-hub-inner {
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ui-hub-head {
+  width: 100%;
+  align-self: stretch;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ui-brand {
+  margin: 0;
+  font: 800 34px/1 var(--ui-font);
+  color: var(--ui-text);
+  letter-spacing: -0.01em;
+}
+.ui-hub-goal {
+  margin: 4px 0 0;
+  color: var(--ui-dim);
+  font-size: 14px;
+}
+.ui-hub-links {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.ui-games {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.ui-game {
+  --accent: var(--ui-sleep);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 16px 14px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-top: 4px solid var(--accent);
+  border-radius: 12px;
+  color: var(--ui-text);
+  text-align: left;
+}
+.ui-game--run { --accent: var(--ui-run); }
+.ui-game--hunt { --accent: var(--ui-hunt); }
+.ui-game h2 {
+  margin: 0;
+  font: 800 22px/1.1 var(--ui-font);
+  color: var(--ui-text);
+}
+.ui-game p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ui-dim);
+}
+.ui-game .ui-game-progress {
+  margin-top: auto;
+  padding-top: 6px;
+  color: var(--ui-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+.ui-game .ui-btn { margin-top: 6px; }
+
+.ui-hub .challenge-banner {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-left: 4px solid var(--ui-sleep);
+  border-radius: 10px;
+  color: var(--ui-text);
+}
+
+/* ---------- Game lobby (menu) ---------- */
+.card.ui-lobby {
+  --accent: var(--ui-sleep);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-top: 4px solid var(--accent);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+  color: var(--ui-text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+.card.ui-lobby--run { --accent: var(--ui-run); }
+.card.ui-lobby--hunt { --accent: var(--ui-hunt); }
+
+.ui-lobby-title {
+  margin: 0;
+  font: 800 26px/1.05 var(--ui-font);
+  color: var(--ui-text);
+}
+.ui-lobby-sub {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.ui-lobby-goal {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ui-dim);
+}
+.ui-lobby-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ui-lobby .btn-stack { gap: 6px; margin-top: 2px; }
+.ui-lobby-secondary {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.ui-seg {
+  display: inline-flex;
+  background: var(--ui-base);
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  padding: 3px;
+}
+.ui-seg button {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ui-dim);
+  font: 700 14px/1 var(--ui-font);
+  padding: 8px 14px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ui-seg button.is-on {
+  background: var(--accent);
+  color: var(--ui-on-accent);
+}
+
+/* Night track: numbers in a row; cleared nights filled, boss nights outlined */
+.ui-lobby .journey-strip { gap: 5px; margin: 0; }
+.ui-lobby .journey-dot {
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  border-radius: 7px;
+  color: var(--ui-dim);
+  font: 700 13px/1 var(--ui-font);
+  box-shadow: none;
+  min-height: 28px;
+}
+.ui-lobby .journey-dot.done {
+  background: color-mix(in srgb, var(--accent) 22%, var(--ui-raised));
+  color: var(--ui-text);
+}
+.ui-lobby .journey-dot.current {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ui-on-accent);
+}
+.ui-lobby .journey-dot.is-boss { border: 2px solid var(--ui-hunt); }
+.ui-lobby .journey-dot.is-boss.current { border-color: var(--ui-text); }
+
+/* Hero picker and gear: flat tiles */
+.ui-lobby .hero-chip,
+.ui-lobby .booster-chip {
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  box-shadow: none;
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+}
+.ui-lobby .hero-chip.active,
+.ui-lobby .booster-chip.active {
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--ui-raised));
+}
+.ui-lobby .menu-alert-note {
+  background: var(--ui-base);
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  color: var(--ui-text);
+}
+
+/* ---------- Top bar on menus: quiet, no capsules ---------- */
+.hud-bar-compact .hud-pill {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+  font-weight: 700;
+  padding: 4px 6px;
+}
+.hud-bar-compact .daily-pill-btn {
+  background: var(--ui-sleep);
+  color: var(--ui-on-accent);
+  border-radius: 8px;
+  padding: 5px 10px 3px;
+  box-shadow: 0 3px 0 var(--ui-sleep-edge);
+}
+.hud-bar-compact .icon-btn {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--ui-text);
+}
+
+/* ---------- Landscape phones ---------- */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hub-backdrop.ui-hub {
+    padding-top: calc(48px + env(safe-area-inset-top));
+  }
+  .ui-hub-inner { gap: 10px; }
+  .ui-brand { font-size: 28px; }
+  .ui-game { padding: 12px 14px 12px; }
+  .ui-game h2 { font-size: 20px; }
+  .ui-game p { font-size: 13px; }
+
+  /* The lobby docks left so the room or street stays visible on the right. */
+  .screen-backdrop.menu-dock {
+    align-items: flex-start;
+    justify-content: center;
+    padding-left: calc(14px + env(safe-area-inset-left));
+    background: linear-gradient(90deg, rgba(10, 13, 28, 0.7) 0%, rgba(10, 13, 28, 0) 55%);
+  }
+  .card.ui-lobby {
+    width: min(410px, 47vw);
+    max-width: none;
+    padding: 14px 16px 12px;
+    gap: 8px;
+    animation: uiLobbyIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .ui-lobby-title { font-size: 24px; }
+}
+
+@keyframes uiLobbyIn {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.ui-lobby { animation: none; }
+  .ui-btn { transition: none; }
+}
+
+/* ---------- Footer links ---------- */
+.legal-footer.ui-footer {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  gap: 20px;
+  justify-content: flex-start;
+}
+.ui-footer .ui-textbtn { font-size: 13px; }
+
+/* ---------- Pause sheet ---------- */
+.screen-backdrop.ui-scrim {
+  background: rgba(10, 13, 28, 0.72);
+  backdrop-filter: none;
+}
+.card.ui-sheet {
+  --accent: var(--ui-sleep);
+  width: min(400px, 92vw);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-top: 4px solid var(--accent);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  color: var(--ui-text);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px 14px;
+}
+.card.ui-sheet.ui-lobby--run { --accent: var(--ui-run); }
+.card.ui-sheet.ui-lobby--hunt { --accent: var(--ui-hunt); }
+.ui-sheet-kicker {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 14px;
+}
+.ui-sheet-title {
+  margin: 0;
+  font: 800 24px/1.1 var(--ui-font);
+  color: var(--ui-text);
+}
+.ui-sheet-sub {
+  margin: 0 0 6px;
+  color: var(--ui-dim);
+  font-size: 14px;
+}
+.ui-textbtn--quit { color: #f19aa8; }
+.ui-hub .hub-footer-bar {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  align-self: stretch;
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* ---------- Accent text: darker shades on light surfaces for contrast ---------- */
+:root {
+  --ui-sleep-text: var(--ui-sleep);
+  --ui-run-text: var(--ui-run);
+  --ui-hunt-text: var(--ui-hunt);
+}
+[data-theme='light'] {
+  --ui-sleep-text: #8a6100;
+  --ui-run-text: #157a50;
+  --ui-hunt-text: #2a64a8;
+}
+.card.ui-lobby,
+.card.ui-sheet { --accent-text: var(--ui-sleep-text); }
+.card.ui-lobby--run { --accent-text: var(--ui-run-text); }
+.card.ui-lobby--hunt { --accent-text: var(--ui-hunt-text); }
+.ui-lobby-sub,
+.ui-sheet-kicker { color: var(--accent-text); }
+.ui-textbtn.is-ready strong { color: var(--ui-sleep-text); }
+
+/* The top bar sits over the night scenes on every screen except the hub,
+   so it stays light-on-dark there regardless of theme. */
+.hud-bar-compact .hud-pill,
+.hud-bar-compact .icon-btn {
+  color: #eef0f6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+body:has(.ui-hub) .hud-bar-compact .hud-pill,
+body:has(.ui-hub) .hud-bar-compact .icon-btn {
+  color: var(--ui-text);
+  text-shadow: none;
+}

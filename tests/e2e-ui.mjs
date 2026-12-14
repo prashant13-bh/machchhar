@@ -171,12 +171,12 @@ async function main() {
     const hubState = await evalJs(
       cdp,
       `(() => {
-        const portal = document.querySelector('.app-portal-card');
+        const portal = document.querySelector('.ui-game');
         return {
           theme: document.documentElement.dataset.theme,
           bodyBg: getComputedStyle(document.body).backgroundColor,
           portalBg: portal ? getComputedStyle(portal).backgroundColor : '',
-          portalCount: document.querySelectorAll('.app-portal-card').length,
+          portalCount: document.querySelectorAll('.ui-game').length,
           hasDaily: Boolean(document.getElementById('claim-daily-btn')),
         };
       })()`
@@ -199,7 +199,7 @@ async function main() {
     await waitForEl(cdp, 'play-btn');
 
     const cardBg = await evalJs(cdp, `getComputedStyle(document.querySelector('.card')).backgroundColor`);
-    assert.equal(cardBg, 'rgba(16, 24, 48, 0.86)');
+    assert.equal(cardBg, 'rgb(26, 32, 64)'); // opaque night-room panel (src/ui/theme.css)
 
     // 3. Verify 10-Night Journey strip, Hindi/Kannada switcher, ad-banner safe spacing, Daily Bonus & Goal Pill
     const langBtnText = await evalJs(cdp, `document.getElementById('menu-lang-btn')?.textContent?.trim()`);
@@ -451,15 +451,15 @@ async function main() {
     await waitForEl(cdp, 'play-hunt-btn');
     assert.equal(await evalJs(cdp, `document.body.classList.contains('showcase-3d')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hunt-canvas').classList.contains('hidden')`), true);
-    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /3 Bites/);
+    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /3 bites/);
     await evalJs(cdp, `document.getElementById('hunt-bite-btn').click()`);
     await waitForEl(cdp, 'hunt-bite-btn');
-    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /5 Bites/);
+    assert.match(await evalJs(cdp, `document.getElementById('hunt-bite-btn').textContent`), /5 bites/);
     await evalJs(cdp, `document.getElementById('hunt-bite-btn').click()`);
     await waitForEl(cdp, 'hunt-zone-city-btn');
     await evalJs(cdp, `document.getElementById('hunt-zone-city-btn').click()`);
     await waitForEl(cdp, 'play-hunt-btn');
-    assert.match(await evalJs(cdp, `document.getElementById('play-hunt-btn').textContent`), /HUNT 2/);
+    assert.match(await evalJs(cdp, `document.getElementById('play-hunt-btn').textContent`), /hunt 2/);
     await evalJs(cdp, `document.getElementById('hunt-zone-home-btn').click()`);
     await waitForEl(cdp, 'play-hunt-btn');
     await evalJs(cdp, `document.getElementById('play-hunt-btn').click()`);
@@ -517,7 +517,7 @@ async function main() {
     await evalJs(cdp, `document.getElementById('open-app-runner').click()`);
     await waitForEl(cdp, 'play-3d-btn');
     const lightCardBg = await evalJs(cdp, `getComputedStyle(document.querySelector('.card')).backgroundColor`);
-    assert.equal(lightCardBg, 'rgba(255, 253, 248, 0.91)');
+    assert.equal(lightCardBg, 'rgb(255, 255, 255)'); // light theme panel (src/ui/theme.css)
 
     await evalJs(cdp, `document.getElementById('desktop-theme-btn').click()`);
     await sleep(100);

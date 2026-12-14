@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityBlueprint } from '../config/cityBlueprints';
 import type { RunnerWorldTextureSet } from './RunnerWorldTextures';
+import { assetKit, type KitAssetName } from './AssetKit';
 import { createWorldMaterialPalette, type WorldMaterialPalette } from './WorldMaterials';
 
 export interface WorldAABB {
@@ -135,6 +136,44 @@ function addMesh(
   return m;
 }
 
+/**
+ * Places a Blender-made prop from the Mohalla kit, with a box collider.
+ * Returns false (placing nothing) when the kit is not loaded, so callers can fall back.
+ */
+function placeKitProp(
+  parent: THREE.Group,
+  colliders: WorldAABB[],
+  name: KitAssetName,
+  x: number,
+  y: number,
+  z: number,
+  rotY: number,
+  collider: { w: number; d: number; h: number; label: string } | null
+): boolean {
+  const prop = assetKit.clone(name);
+  if (!prop) return false;
+  prop.position.set(x, y, z);
+  prop.rotation.y = rotY;
+  prop.traverse((o) => {
+    o.userData.kitShared = true; // geometry is shared with the kit template: never dispose it
+  });
+  parent.add(prop);
+  if (collider) {
+    const turned = Math.abs(Math.sin(rotY)) > 0.7;
+    addBoxCollider(
+      colliders,
+      x,
+      z,
+      turned ? collider.d : collider.w,
+      turned ? collider.w : collider.d,
+      y,
+      y + collider.h,
+      collider.label
+    );
+  }
+  return true;
+}
+
 function makeSolidBox(
   parent: THREE.Group,
   colliders: WorldAABB[] | null,
@@ -262,7 +301,7 @@ function buildWindowWallBay(
   addMesh(parent, new THREE.CylinderGeometry(0.16, 0.2, winH + 0.35, 8), mats.curtainFabric, x + winW / 2 + 0.14, baseY + sillH + winH / 2, z + 0.26);
 }
 
-/** Builds an authentic PUBG pitched terracotta gable roof + eaves + chimney over a rectangular room. */
+/** Pitched terracotta gable roof + eaves + chimney over a rectangular room. */
 function addPitchedGableRoof(
   parent: THREE.Group,
   cx: number,
@@ -298,8 +337,8 @@ function addPitchedGableRoof(
   });
 }
 
-/** Builds a detailed PUBG Military UAZ-style Jeep parked inside compounds & city streets. */
-function addPubgMilitaryJeep(
+/** Parks an auto-rickshaw (Blender kit), or a simple boxy vehicle when the kit is not loaded. */
+function addAutoRickshaw(
   parent: THREE.Group,
   colliders: WorldAABB[],
   x: number,
@@ -307,6 +346,9 @@ function addPubgMilitaryJeep(
   rotY: number,
   mats: WorldMaterialPalette
 ): void {
+  if (placeKitProp(parent, colliders, 'auto_rickshaw', x, 0, z, rotY, { w: 1.5, d: 2.7, h: 2.0, label: 'auto_rickshaw' })) {
+    return;
+  }
   const jeep = new THREE.Group();
   jeep.position.set(x, 0, z);
   jeep.rotation.y = rotY;
@@ -333,10 +375,10 @@ function addPubgMilitaryJeep(
   }
   parent.add(jeep);
   const isRotated = Math.abs(Math.sin(rotY)) > 0.7;
-  addBoxCollider(colliders, x, z, isRotated ? 4.2 : 2.1, isRotated ? 2.1 : 4.2, 0, 2.2, 'pubg_jeep');
+  addBoxCollider(colliders, x, z, isRotated ? 4.2 : 2.1, isRotated ? 2.1 : 4.2, 0, 2.2, 'auto_rickshaw');
 }
 
-/** Builds stacked PUBG wooden cargo crates & sandbag defensive cover. */
+/** Courtyard cover: market crates plus a charpai and cooler (kit), or crates and sandbags as a fallback. */
 function addCompoundCratesAndSandbags(
   parent: THREE.Group,
   colliders: WorldAABB[],
@@ -348,6 +390,11 @@ function addCompoundCratesAndSandbags(
   makeSolidBox(parent, colliders, 1.4, 1.25, 1.4, cx, 0.625, cz, mats.crateWood, 'crate_a', true, 0);
   makeSolidBox(parent, colliders, 1.3, 1.15, 1.3, cx + 1.55, 0.575, cz + 0.25, mats.crateWood, 'crate_b', true, 0);
   addMesh(parent, new THREE.BoxGeometry(1.1, 0.95, 1.1), mats.crateWood, cx + 0.4, 1.72, cz, { castShadow: true, rotY: 0.35 });
+
+  // A charpai and a desert cooler make homelier cover than sandbags.
+  const cot = placeKitProp(parent, colliders, 'charpai', cx - 1.4, 0, cz + 2.4, Math.PI / 2, { w: 1.0, d: 2.0, h: 0.6, label: 'charpai_cover' });
+  const cooler = placeKitProp(parent, colliders, 'desert_cooler', cx - 3.3, 0, cz + 2.2, 0.3, { w: 0.7, d: 0.6, h: 1.2, label: 'cooler_cover' });
+  if (cot && cooler) return;
 
   // Staggered sandbag wall bunker
   for (let i = 0; i < 4; i++) {
@@ -435,10 +482,10 @@ function addChair(parent: THREE.Group, x: number, y: number, z: number, rotY: nu
 }
 
 /**
- * Builds a PUBG Pochinki / Erangel-style 2-Story Farmhouse Compound with:
+ * Builds Dadaji's two-storey haveli and courtyard with:
  * - Walkable Interior Staircase to 2nd Floor Watchroom & Open Rooftop Terrace
  * - Terracotta Sloped Gable Roof, Chimney, Covered Veranda Porch & Outdoor Compound Yard
- * - Enterable Guardhouse across yard + UAZ Jeep + Stacked Crates + Sandbag Bunker
+ * - Enterable yard shed + auto-rickshaw + crates + charpai cover
  */
 export function buildRealHomeWorld(
   textures: RunnerWorldTextureSet | null,
@@ -560,7 +607,7 @@ export function buildRealHomeWorld(
   makeTrimmedWall(root, colliders, 0.34, upWallH, 5.2, -1.5, floor2Y, 2.2, mats.weatheredWall, mats.wallPlasterTrim, 'up_e2');
   addFramedDoor(root, 3.2, upWallH, -1.5, floor2Y, -2.0, 'z', mats.darkTeakWood, mats.warmOakWood, mats.brushedSteel, 1);
 
-  // Iconic PUBG Sloped Terracotta Gable Roof over the 2nd Floor Watchroom!
+  // Sloped terracotta roof over the 2nd-floor watchroom
   addPitchedGableRoof(root, -6.65, floor2Y + upWallH, -2.0, 10.6, 13.8, 2.65, mats);
 
   // Open 2nd-Floor Terrace Waist-High Battlement Parapets (lets you shoot down over yard!)
@@ -612,12 +659,18 @@ export function buildRealHomeWorld(
   addChair(root, -8.1, 0, 1.6, 0, mats);
   addChair(root, -6.9, 0, 1.6, 0, mats);
 
+  // Blender-kit home details (skipped silently when the kit is not loaded)
+  placeKitProp(root, colliders, 'water_tank', -10.7, floor2Y, -7.7, 0, { w: 1.1, d: 1.1, h: 2.1, label: 'roof_tank' });
+  placeKitProp(root, colliders, 'charpai', 6.7, floor2Y, 3.4, Math.PI / 2, { w: 1.0, d: 2.0, h: 0.5, label: 'terrace_charpai' });
+  placeKitProp(root, colliders, 'desert_cooler', 6.9, 0, -8.3, 0, { w: 0.7, d: 0.6, h: 1.2, label: 'hall_cooler' });
+  placeKitProp(root, colliders, 'tulsi_planter', -3.6, 0, 8.6, 0, { w: 0.75, d: 0.75, h: 1.2, label: 'tulsi' });
+
   // 2nd Floor Watchroom Sniper Crate Desk
   makeSolidBox(root, colliders, 1.4, 1.0, 1.2, -5.2, floor2Y + 0.5, -3.5, mats.crateWood, 'up_crate', true, floor2Y);
 
-  // 6. COMPOUND COURTYARD: UAZ JEEP, BUNKER, CRATES, SHED & PERIMETER WALL
+  // 6. COURTYARD: AUTO-RICKSHAW, CRATES, CHARPAI, SHED & PERIMETER WALL
   addCompoundCratesAndSandbags(root, colliders, mats, 4.5, 12.2);
-  addPubgMilitaryJeep(root, colliders, -8.5, 12.8, 0.38, mats);
+  addAutoRickshaw(root, colliders, -8.5, 12.8, 0.38, mats);
 
   // Enterable Yard Guardhouse Shed (East Yard x: 14.5..19.5, z: 6..12)
   const shedX = 17.0;
@@ -635,7 +688,7 @@ export function buildRealHomeWorld(
   makeSolidBox(root, colliders, 18, 2.2, 0.45, -12, 1.1, 18, mats.wallExterior, 'comp_s1', false, 0);
   makeSolidBox(root, colliders, 18, 2.2, 0.45, 12, 1.1, 18, mats.wallExterior, 'comp_s2', false, 0);
 
-  // Neighboring Pochinki Village Houses outside compound fence
+  // Neighbouring houses outside the compound wall
   for (const [vx, vz] of [[-32, -12], [32, -10], [-30, 18], [31, 18]]) {
     addMesh(root, new THREE.BoxGeometry(9, 4.4, 7.5), mats.weatheredWall, vx, 2.2, vz);
     addPitchedGableRoof(root, vx, 4.4, vz, 9.2, 7.7, 2.2, mats);
@@ -658,8 +711,8 @@ export function buildRealHomeWorld(
     { x: -6.2, y: 1.75, z: 2.2, label: 'Kitchen Area (1F)' },
     { x: 4.5, y: floor2Y + 1.75, z: -2.0, label: '2nd Floor Terrace' },
     { x: -5.5, y: floor2Y + 1.75, z: -2.0, label: '2nd Floor Watchroom' },
-    { x: -3.2, y: 1.75, z: 11.2, label: 'Front Yard Jeep' },
-    { x: 5.5, y: 1.75, z: 11.5, label: 'Sandbag Bunker' },
+    { x: -3.2, y: 1.75, z: 11.2, label: 'Front Yard Auto' },
+    { x: 5.5, y: 1.75, z: 11.5, label: 'Courtyard Charpai' },
     { x: 16.5, y: 1.75, z: 9.0, label: 'Yard Shed' }
   );
 
@@ -744,7 +797,7 @@ function buildLandmarkMesh(blueprint: CityBlueprint, mats: WorldMaterialPalette)
 }
 
 /**
- * Builds a PUBG-style Urban Real City Compound (OSM footprints + Watchtower Stairs + Sandbags + Jeep).
+ * Builds a city block from real OSM footprints, with a climbable watchtower, crates and an auto-rickshaw.
  */
 export function buildRealCityWorld(
   textures: RunnerWorldTextureSet | null,
@@ -867,7 +920,7 @@ export function buildRealCityWorld(
   root.add(landmark);
   addBoxCollider(colliders, 0, -9.5, 5.2, 2.2, 0, 9, blueprint.landmarkLabel);
 
-  // Climbable PUBG Watchtower overlooking the Plaza (x: -10.5..-5.5, z: -6..-1, height 3.4m)
+  // Climbable watchtower overlooking the plaza (x: -10.5..-5.5, z: -6..-1, height 3.4m)
   const wtY = 3.4;
   addMesh(root, new THREE.BoxGeometry(5.0, 0.25, 5.0), mats.rooftopConcrete, -8.0, wtY - 0.12, -3.5, { castShadow: true, receiveShadow: true });
   for (const [px, pz] of [[-10.2, -5.7], [-5.8, -5.7], [-10.2, -1.3], [-5.8, -1.3]]) {
@@ -883,12 +936,14 @@ export function buildRealCityWorld(
   stairs.push({ minX: -9.1, maxX: -6.9, minZ: -1.3, maxZ: 2.5, axis: 'z', lowCoord: 2.2, highCoord: -1.2, lowY: 0, highY: wtY });
   miniMapBlocks.push({ minX: -10.5, maxX: -5.5, minZ: -6.0, maxZ: -1.0, kind: 'house' });
 
-  // Crates, Sandbags & Parked UAZ Jeep + Chai Tapri
+  // Crates, charpai cover, parked auto-rickshaw and chai tapri
   addCompoundCratesAndSandbags(root, colliders, mats, 7.2, -2.5);
-  addPubgMilitaryJeep(root, colliders, -6.5, 6.2, 0.42, mats);
+  addAutoRickshaw(root, colliders, -6.5, 6.2, 0.42, mats);
 
-  makeSolidBox(root, colliders, 2.8, 1.35, 1.6, 6.2, 0.68, 6.5, mats.warmOakWood, 'chai_tapri', true, 0);
-  addMesh(root, new THREE.BoxGeometry(3.1, 0.16, 2.0), new THREE.MeshStandardMaterial({ color: blueprint.accentHex, roughness: 0.55 }), 6.2, 2.45, 6.5, { castShadow: true });
+  if (!placeKitProp(root, colliders, 'chai_tapri', 6.2, 0, 6.5, Math.PI, { w: 1.9, d: 1.2, h: 2.2, label: 'chai_tapri' })) {
+    makeSolidBox(root, colliders, 2.8, 1.35, 1.6, 6.2, 0.68, 6.5, mats.warmOakWood, 'chai_tapri', true, 0);
+    addMesh(root, new THREE.BoxGeometry(3.1, 0.16, 2.0), new THREE.MeshStandardMaterial({ color: blueprint.accentHex, roughness: 0.55 }), 6.2, 2.45, 6.5, { castShadow: true });
+  }
   const tapriLight = new THREE.PointLight(0xfbbf24, 26, 14, 1.6);
   tapriLight.position.set(6.2, 2.1, 5.4);
   root.add(tapriLight);

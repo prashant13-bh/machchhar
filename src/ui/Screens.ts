@@ -1,3 +1,4 @@
+import { getHuntWorldPreset } from '../config/huntWorlds';
 import { getStrings } from '../config/i18n';
 import {
   BOOSTER_COSTS,
@@ -840,6 +841,13 @@ export class UIController {
     }
   }
 
+  /** Drops leading emoji/arrows and shouting caps from translated labels: "▶ PLAY NIGHT" -> "Play night". */
+  private plainLabel(label: string): string {
+    const stripped = label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    const isShouting = /^[\x20-\x7E]+$/.test(stripped) && /[A-Z]{3}/.test(stripped) && stripped === stripped.toUpperCase();
+    return isShouting ? stripped.charAt(0) + stripped.slice(1).toLowerCase() : stripped;
+  }
+
   private renderTopStatusBarHtml(): string {
     const save = storage.getData();
     const stam = storage.getStaminaInfo();
@@ -875,16 +883,12 @@ export class UIController {
   private renderFooterLinksHtml(): string {
     const save = storage.getData();
     return `
-      <div class="legal-footer">
-        <button id="menu-guide-btn" class="link-btn">Guide</button>
-        <span>·</span>
-        <button id="menu-badges-btn" class="link-btn">Trophies (${save.achievements.length}/${ACHIEVEMENTS.length})</button>
-        <span>·</span>
-        <button id="legal-privacy-btn" class="link-btn">Privacy</button>
-        <span>·</span>
-        <button id="legal-terms-btn" class="link-btn">Terms</button>
-        <span>·</span>
-        <button id="legal-support-btn" class="link-btn">${nativeBridge.hasAndroidBridge() ? 'Settings' : 'Support'}</button>
+      <div class="legal-footer ui-footer">
+        <button id="menu-guide-btn" class="ui-textbtn">Guide</button>
+        <button id="menu-badges-btn" class="ui-textbtn">Trophies (${save.achievements.length}/${ACHIEVEMENTS.length})</button>
+        <button id="legal-privacy-btn" class="ui-textbtn">Privacy</button>
+        <button id="legal-terms-btn" class="ui-textbtn">Terms</button>
+        <button id="legal-support-btn" class="ui-textbtn">${nativeBridge.hasAndroidBridge() ? 'Settings' : 'Support'}</button>
       </div>
     `;
   }
@@ -996,64 +1000,59 @@ export class UIController {
     const heroName = lang === 'kn' ? hero.knName : lang === 'hi' ? hero.hiName : hero.name;
     const goalHint = storage.getNextGoalHint();
     const myCityRow = storage.getMohallaLeaderboard().find((c) => c.isUserCity);
-    const osmBadge = realCityMapService.hasLiveOsmCache(storage.getCity()) ? 'OSM Live' : 'OSM Grid';
     const raidReady = storage.isDailyRaidAvailable();
     const challengeBanner = this.pendingChallenge
       ? `
           <div class="challenge-banner">
-            <span>⚔️ <strong>${this.escapeHtml(this.pendingChallenge.from)}</strong> challenged you: Beat <strong>${this.pendingChallenge.targetScore.toLocaleString()}</strong> pts!</span>
-            <button id="accept-challenge-btn" class="stage-meta-chip profile-pill-btn">ACCEPT (+100 🪙)</button>
+            <span><strong>${this.escapeHtml(this.pendingChallenge.from)}</strong> challenged you to beat <strong>${this.pendingChallenge.targetScore.toLocaleString()} pts</strong>.</span>
+            <button id="accept-challenge-btn" class="ui-btn ui-btn--sleep ui-btn--small" type="button">Accept, +100 coins</button>
           </div>
         `
       : '';
 
+    const plain = (label: string) => this.plainLabel(label);
     this.root.innerHTML = `
       ${this.renderTopStatusBarHtml()}
-      <div class="screen-backdrop hub-backdrop">
-        <div class="hub-container">
-          <div class="hub-header">
-            <h1 class="title-main">${this.escapeHtml(t.brandTitle)}</h1>
-            <p class="subtitle">3 Games Inside · <span style="white-space:nowrap">🎯 ${this.escapeHtml(goalHint)}</span></p>
-          </div>
+      <div class="screen-backdrop hub-backdrop ui-hub">
+        <div class="hub-container ui-hub-inner">
+          <header class="ui-hub-head">
+            <div>
+              <h1 class="ui-brand">${this.escapeHtml(t.brandTitle)}</h1>
+              <p class="ui-hub-goal">${this.escapeHtml(goalHint)}</p>
+            </div>
+            <div class="ui-hub-links">
+              <button id="mohalla-btn" class="ui-textbtn" type="button">
+                ${this.escapeHtml(storage.getCity())} ladder <strong>${(myCityRow?.totalPoints ?? 0).toLocaleString()} pts</strong>
+              </button>
+              <button id="daily-raid-btn" class="ui-textbtn ${raidReady ? 'is-ready' : ''}" type="button">
+                ${raidReady ? '8 PM raid is open, <strong>+80 coins</strong>' : '8 PM raid: double score'}
+              </button>
+            </div>
+          </header>
 
           ${challengeBanner}
 
-          <div class="hub-social-row">
-            <button id="mohalla-btn" class="stage-meta-chip profile-pill-btn" type="button">
-              🏙️ ${this.escapeHtml(storage.getCity())} · ${(myCityRow?.totalPoints ?? 0).toLocaleString()} pts · City Ladder
-            </button>
-            <button id="daily-raid-btn" class="stage-meta-chip profile-pill-btn ${raidReady ? 'daily-raid-hot' : ''}" type="button">
-              🔥 8PM Raid ${raidReady ? '· +80 🪙' : '· 2× Score'}
-            </button>
-          </div>
+          <div class="ui-games">
+            <article class="ui-game ui-game--sleep">
+              <h2>${this.escapeHtml(plain(t.gameSleeperTab))}</h2>
+              <p>Grandpa is asleep. Pick off the mosquitoes with a silent rifle before the noise wakes him.</p>
+              <p class="ui-game-progress">Night ${nextNight} of ${TOTAL_CAMPAIGN_LEVELS}. ${sleeperCfg.targetKills} mosquitoes, ${sleeperCfg.bulletBudget} bullets.</p>
+              <button id="open-app-sleeper" class="ui-btn ui-btn--sleep" type="button">Play</button>
+            </article>
 
-          <div class="app-portal-grid app-portal-3">
-            <div class="app-portal-card app-portal-sleeper">
-              <div class="portal-art-badge">🛏️</div>
-              <div class="portal-badge-tag">GAME 1 · 2D SNIPER</div>
-              <h2>${this.escapeHtml(t.gameSleeperTab)}</h2>
-              <p>Guard Grandpa's midnight room with laser aim, fans &amp; comic sounds!</p>
-              <div class="portal-meta">Night ${nextNight}/${TOTAL_CAMPAIGN_LEVELS} · 🎯 ${sleeperCfg.targetKills} · 🔫 ${sleeperCfg.bulletBudget}</div>
-              <button id="open-app-sleeper" class="btn-primary">OPEN SLEEP WATCH</button>
-            </div>
+            <article class="ui-game ui-game--run">
+              <h2>${this.escapeHtml(plain(t.gameRunnerTab))}</h2>
+              <p>Run the night streets as ${this.escapeHtml(heroName.split('·')[0].trim())}. Jump the hazards and shoot the swarm.</p>
+              <p class="ui-game-progress">Run ${nextRun} of ${TOTAL_RUNNER_LEVELS}. ${runnerCfg.targetKills} mosquitoes.</p>
+              <button id="open-app-runner" class="ui-btn ui-btn--run" type="button">Play</button>
+            </article>
 
-            <div class="app-portal-card app-portal-runner">
-              <div class="portal-art-badge">${hero.icon}</div>
-              <div class="portal-badge-tag">GAME 2 · 3D RUNNER</div>
-              <h2>${this.escapeHtml(t.gameRunnerTab)}</h2>
-              <p>Sprint neon streets as 8 heroes — jump hazards, shoot &amp; zap swarms!</p>
-              <div class="portal-meta">Run ${nextRun}/${TOTAL_RUNNER_LEVELS} · ${this.escapeHtml(heroName.split('·')[0].trim())} · 🎯 ${runnerCfg.targetKills}</div>
-              <button id="open-app-runner" class="btn-3d">OPEN 3D NIGHT RUN</button>
-            </div>
-
-            <div class="app-portal-card app-portal-hunt">
-              <div class="portal-art-badge">🪖</div>
-              <div class="portal-badge-tag">GAME 3 · 3D MOSQUITO HUNT</div>
-              <h2>${this.escapeHtml(t.gameHuntTab)}</h2>
-              <p>Dadaji's 2-story haveli &amp; ${this.escapeHtml(storage.getCity())} (${osmBadge}): climb stairs, grab supply crates &amp; scope-aim the swarm!</p>
-              <div class="portal-meta">Stage ${nextHunt}/${TOTAL_HUNT_LEVELS} · ${huntCfg.huntZone === 'city' ? '🏙️ City' : '🏠 Compound'} · 🩸 ${storage.getHuntBiteLimit()} Bites</div>
-              <button id="open-app-hunt" class="btn-hunt">START 3D HUNT</button>
-            </div>
+            <article class="ui-game ui-game--hunt">
+              <h2>${this.escapeHtml(plain(t.gameHuntTab))}</h2>
+              <p>Hunt through Dadaji's two-storey haveli and the streets of ${this.escapeHtml(storage.getCity())}.</p>
+              <p class="ui-game-progress">Stage ${nextHunt} of ${TOTAL_HUNT_LEVELS}, ${huntCfg.huntZone === 'city' ? 'in the city' : 'at home'}. ${storage.getHuntBiteLimit()} bites allowed.</p>
+              <button id="open-app-hunt" class="ui-btn ui-btn--hunt" type="button">Play</button>
+            </article>
           </div>
 
           <div class="hub-footer-bar">${this.renderFooterLinksHtml()}</div>
@@ -1161,7 +1160,7 @@ export class UIController {
       const cls = [cleared ? 'done' : isCurrent ? 'current' : '', isAny3d ? 'is-3d' : '']
         .filter(Boolean)
         .join(' ');
-      return `<span class="journey-dot ${cls}" title="${isHunt ? 'Hunt' : isRunner ? 'Run' : 'Night'} ${id}">${isBoss ? '👑' : id}</span>`;
+      return `<span class="journey-dot ${cls} ${isBoss ? 'is-boss' : ''}" title="${isHunt ? 'Stage' : isRunner ? 'Run' : 'Night'} ${id}${isBoss ? ', boss' : ''}">${id}</span>`;
     }).join('');
 
     const starterHeroes = RUNNER_CHARACTERS.filter((c) => c.cost === 0);
@@ -1195,46 +1194,39 @@ export class UIController {
       (this.loadout.starterPowerUp ? 1 : 0) + (this.loadout.extraHeart ? 1 : 0);
     const cityBp = realCityMapService.getCityBlueprint(storage.getCity());
     const isCitySelected = activeCfg.huntZone === 'city';
+    const plain = (label: string) => this.plainLabel(label);
+    const lobbyKind = isHunt ? 'hunt' : isRunner ? 'run' : 'sleep';
     const huntControlsRow = isHunt
-      ? `<div class="hunt-lobby-bar">
-           <button id="hunt-zone-home-btn" class="stage-meta-chip profile-pill-btn ${!isCitySelected ? 'is-active-chip' : ''}" type="button">🏠 3D Home</button>
-           <button id="hunt-zone-city-btn" class="stage-meta-chip profile-pill-btn ${isCitySelected ? 'is-active-chip' : ''}" type="button">🏙️ 3D City</button>
-           <button id="hunt-bite-btn" class="stage-meta-chip profile-pill-btn" type="button">🩸 ${biteLimit} Bites</button>
-           <button id="hunt-city-osm-btn" class="stage-meta-chip profile-pill-btn" type="button">
-             🌍 ${this.escapeHtml(cityBp.city)} (${cityBp.source === 'osm_live' ? 'OSM Live' : 'Map'})
-           </button>
+      ? `<div class="ui-lobby-row">
+           <div class="ui-seg" role="group" aria-label="Where to hunt">
+             <button id="hunt-zone-home-btn" class="${!isCitySelected ? 'is-on' : ''}" type="button">Home</button>
+             <button id="hunt-zone-city-btn" class="${isCitySelected ? 'is-on' : ''}" type="button">City</button>
+           </div>
+           <button id="hunt-bite-btn" class="ui-textbtn" type="button">${biteLimit} bites allowed</button>
+           <button id="hunt-city-osm-btn" class="ui-textbtn" type="button">${this.escapeHtml(cityBp.city)} map</button>
          </div>`
       : '';
+    const huntWorld = getHuntWorldPreset(activeLevel).label;
+    const subtitle = isHunt
+      ? isCitySelected
+        ? `${this.escapeHtml(huntWorld)}, ${this.escapeHtml(cityBp.city)}`
+        : this.escapeHtml(huntWorld)
+      : isRunner
+        ? `${this.escapeHtml(heroName.split('·')[0].trim())} in ${this.escapeHtml(activeCfg.name.replace(/^Run \d+:\s*/, ''))}`
+        : this.escapeHtml(plain(t.nightNames[activeLevel] ?? activeCfg.name));
+    const roleNote = activeCfg.role === 'boss' ? ' Boss level.' : activeCfg.role === 'spike' ? ' Harder than usual.' : '';
+    const goalLine = `${activeCfg.targetKills} mosquitoes, ${activeCfg.bulletBudget} bullets${isHunt ? `, ${activeCfg.timeLimitSec} seconds` : ''}.${roleNote}`;
+    const playLabel = isHunt ? plain(t.playHuntPrefix) : isRunner ? plain(t.playRunnerPrefix) : plain(t.playNightPrefix);
 
     this.root.innerHTML = `
       ${this.renderTopStatusBarHtml()}
       <div class="screen-backdrop menu-dock">
-        <div class="card menu-glass-card slim-lobby-card">
-          <div class="menu-title-row">
-            <div>
-              <h1 class="title-main menu-title-compact">${isHunt ? this.escapeHtml(t.gameHuntTab) : isRunner ? this.escapeHtml(t.gameRunnerTab) : this.escapeHtml(t.gameSleeperTab)}</h1>
-              <p class="subtitle menu-sub-compact">
-                ${isHunt
-        ? `${activeCfg.huntZone === 'city' ? `🏙️ ${this.escapeHtml(cityBp.city)} (${cityBp.neighborhood})` : '🏠 Walkable 3D Home'} · ⏱️ ${activeCfg.timeLimitSec}s`
-        : isRunner
-          ? `${selectedHero.icon} ${this.escapeHtml(heroName.split('·')[0].trim())} · ${this.escapeHtml(activeCfg.name.replace(/^Run \d+:\s*/, ''))}`
-          : `${this.escapeHtml(t.nightNames[activeLevel] ?? activeCfg.name)}`
-      }
-              </p>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
-              ${isAny3d
-        ? `<button id="open-hud-layout-btn" class="stage-meta-chip profile-pill-btn" type="button" title="Drag & place combat buttons">🎛️ Controls</button>`
-        : ''
-      }
-              <button id="toggle-boosters-btn" class="stage-meta-chip profile-pill-btn" type="button">
-                ⚡ Gear${activeBoosterCount > 0 ? ` (${activeBoosterCount})` : ''}
-              </button>
-              <span class="stage-meta-chip">
-                ${activeCfg.role === 'boss' ? '👑 ' : activeCfg.role === 'spike' ? '🔥 ' : ''}🎯 ${activeCfg.targetKills} · 🔫 ${activeCfg.bulletBudget}
-              </span>
-            </div>
-          </div>
+        <div class="card menu-glass-card slim-lobby-card ui-lobby ui-lobby--${lobbyKind}">
+          <header class="ui-lobby-head">
+            <h1 class="ui-lobby-title">${this.escapeHtml(plain(isHunt ? t.gameHuntTab : isRunner ? t.gameRunnerTab : t.gameSleeperTab))}</h1>
+            <p class="ui-lobby-sub">${isHunt ? `Stage ${activeLevel}: ` : ''}${subtitle}</p>
+          </header>
+          <p class="ui-lobby-goal">${goalLine}</p>
 
           ${heroNote || this.osmStatusNote ? `<div class="menu-alert-note">${this.escapeHtml(heroNote || this.osmStatusNote)}</div>` : ''}
 
@@ -1243,24 +1235,24 @@ export class UIController {
           ${isAny3d
         ? `<div class="runner-hero-inline">
                    <div id="hero-picker-row" class="hero-strip">${heroStrip}</div>
-                   <button id="open-heroes-btn" class="hero-all-pill">🌟 ${unlockedHeroCount}/${totalHeroCount} Heroes</button>
+                   <button id="open-heroes-btn" class="ui-textbtn" type="button">All heroes (${unlockedHeroCount}/${totalHeroCount})</button>
                  </div>`
-        : `<div class="journey-strip" aria-label="Campaign Nights Progress">${journeyDots}</div>`
+        : `<div class="journey-strip" aria-label="Nights">${journeyDots}</div>`
       }
 
           ${this.boostersOpen
         ? `<div class="booster-bar">
                   <button id="buy-racket-btn" class="booster-chip ${this.loadout.starterPowerUp === 'racket' ? 'active' : ''}">
-                    <span>⚡ Zap</span>
-                    <small>${this.loadout.starterPowerUp === 'racket' ? 'READY' : `${BOOSTER_COSTS.racket} 🪙`}</small>
+                    <span>Zap racket</span>
+                    <small>${this.loadout.starterPowerUp === 'racket' ? 'Ready' : `${BOOSTER_COSTS.racket} coins`}</small>
                   </button>
                   <button id="buy-coil-btn" class="booster-chip ${this.loadout.starterPowerUp === 'coil' ? 'active' : ''}">
-                    <span>🌀 Coil</span>
-                    <small>${this.loadout.starterPowerUp === 'coil' ? 'READY' : `${BOOSTER_COSTS.coil} 🪙`}</small>
+                    <span>Coil</span>
+                    <small>${this.loadout.starterPowerUp === 'coil' ? 'Ready' : `${BOOSTER_COSTS.coil} coins`}</small>
                   </button>
                   <button id="buy-heart-btn" class="booster-chip ${this.loadout.extraHeart ? 'active' : ''}">
-                    <span>💖 +1 ❤️</span>
-                    <small>${this.loadout.extraHeart ? 'READY' : `${BOOSTER_COSTS.pillow} 🪙`}</small>
+                    <span>Extra heart</span>
+                    <small>${this.loadout.extraHeart ? 'Ready' : `${BOOSTER_COSTS.pillow} coins`}</small>
                   </button>
                 </div>`
         : ''
@@ -1268,14 +1260,16 @@ export class UIController {
 
           <div class="btn-stack">
             ${isHunt
-        ? `<button id="play-hunt-btn" class="btn-hunt">${t.playHuntPrefix} ${activeLevel} · ${activeCfg.huntZone === 'city' ? '🏙️' : '🏠'}</button>`
+        ? `<button id="play-hunt-btn" class="ui-btn ui-btn--hunt ui-btn--play">${this.escapeHtml(playLabel)} ${activeLevel}</button>`
         : isRunner
-          ? `<button id="play-3d-btn" class="btn-3d">${t.playRunnerPrefix} ${activeLevel} · ${selectedHero.icon}</button>`
-          : `<button id="play-btn" class="btn-primary">${t.playNightPrefix} ${activeLevel}</button>`
+          ? `<button id="play-3d-btn" class="ui-btn ui-btn--run ui-btn--play">${this.escapeHtml(playLabel)} ${activeLevel}</button>`
+          : `<button id="play-btn" class="ui-btn ui-btn--sleep ui-btn--play">${this.escapeHtml(playLabel)} ${activeLevel}</button>`
       }
-            <div class="btn-row">
-              <button id="levels-btn" class="btn-secondary">${isAny3d ? 'STAGES' : t.nightsBtn}</button>
-              <button id="endless-btn" class="btn-secondary">${isAny3d ? '3D ENDLESS' : t.endlessBtn}</button>
+            <div class="ui-lobby-secondary">
+              <button id="levels-btn" class="ui-textbtn" type="button">${isAny3d ? 'Stages' : this.escapeHtml(plain(t.nightsBtn))}</button>
+              <button id="endless-btn" class="ui-textbtn" type="button">${this.escapeHtml(plain(t.endlessBtn))}</button>
+              <button id="toggle-boosters-btn" class="ui-textbtn ${this.boostersOpen ? 'is-ready' : ''}" type="button">Gear${activeBoosterCount > 0 ? ` (${activeBoosterCount})` : ''}</button>
+              ${isAny3d ? `<button id="open-hud-layout-btn" class="ui-textbtn" type="button">Controls</button>` : ''}
             </div>
           </div>
         </div>
@@ -2356,26 +2350,21 @@ export class UIController {
   }
 
   private renderPauseModal(): void {
-    const muteText = audioEngine.isMuted() ? 'SOUND: OFF' : 'SOUND: ON';
+    const muteText = audioEngine.isMuted() ? 'Sound off' : 'Sound on';
     const t = getStrings(storage.getLang());
+    const kind = this.activeMode === 'hunt3d' ? 'hunt' : this.activeMode === 'runner3d' ? 'run' : 'sleep';
     this.root.innerHTML = `
-      <div class="screen-backdrop">
-        <div class="card">
-          <div class="game-badge">PAUSED</div>
-          <h2>${t.pausedTitle}</h2>
-          <p class="subtitle">${t.pausedSub}</p>
-          <div class="btn-stack">
-            <button id="resume-btn" class="btn-primary">${t.resumeBtn}</button>
-            ${this.activeMode !== 'sniper'
-        ? `<button id="pause-controls-btn" class="btn-3d">🎛️ CUSTOMIZE BUTTONS (DRAG &amp; PLACE)</button>`
-        : ''
-      }
-            <button id="pause-mute-btn" class="btn-secondary">${muteText}</button>
-            ${nativeBridge.hasAndroidBridge()
-        ? `<button id="pause-settings-btn" class="btn-secondary">ANDROID SETTINGS</button>`
-        : ''
-      }
-            <button id="pause-menu-btn" class="btn-danger">MAIN MENU</button>
+      <div class="screen-backdrop ui-scrim">
+        <div class="card ui-sheet ui-lobby--${kind}">
+          <p class="ui-sheet-kicker">Paused</p>
+          <h2 class="ui-sheet-title">${this.escapeHtml(t.pausedTitle)}</h2>
+          <p class="ui-sheet-sub">${this.escapeHtml(t.pausedSub)}</p>
+          <button id="resume-btn" class="ui-btn ui-btn--${kind} ui-btn--play">${this.escapeHtml(this.plainLabel(t.resumeBtn))}</button>
+          <div class="ui-lobby-secondary">
+            <button id="pause-mute-btn" class="ui-textbtn" type="button">${muteText}</button>
+            ${this.activeMode !== 'sniper' ? `<button id="pause-controls-btn" class="ui-textbtn" type="button">Move buttons</button>` : ''}
+            ${nativeBridge.hasAndroidBridge() ? `<button id="pause-settings-btn" class="ui-textbtn" type="button">Settings</button>` : ''}
+            <button id="pause-menu-btn" class="ui-textbtn ui-textbtn--quit" type="button">Quit to menu</button>
           </div>
         </div>
       </div>

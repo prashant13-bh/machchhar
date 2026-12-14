@@ -1,4 +1,9 @@
+import '@fontsource/baloo-2/500.css';
+import '@fontsource/baloo-2/600.css';
+import '@fontsource/baloo-2/700.css';
+import '@fontsource/baloo-2/800.css';
 import './style.css';
+import './ui/theme.css';
 import { GameEngine } from './engine/GameEngine';
 import { Hunt3DEngine } from './engine/Hunt3DEngine';
 import { Runner3DEngine } from './engine/Runner3DEngine';

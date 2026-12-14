@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { getHuntLevelConfig, type LevelConfig } from '../config/levels';
+import { getHuntWorldPreset, type HuntWorldPreset } from '../config/huntWorlds';
+import { assetKit } from './AssetKit';
 import type { RunnerCharacterId } from '../config/profile';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
@@ -26,8 +28,8 @@ import { createWorldMaterialPalette, type WorldMaterialPalette } from './WorldMa
 
 interface HuntBug {
   mesh: THREE.Group;
-  wingL: THREE.Mesh;
-  wingR: THREE.Mesh;
+  wingL: THREE.Object3D;
+  wingR: THREE.Object3D;
   shieldRing?: THREE.Mesh;
   kind: 'normal' | 'tank' | 'singer' | 'boss';
   roomLabel: string;
@@ -198,6 +200,20 @@ export class Hunt3DEngine {
   });
   private eyeRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
   private eyeGoldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  // Tinted body materials for Blender-kit mosquitoes, created on first use per kind.
+  private kitBodyMats = new Map<string, THREE.Material>();
+
+  // World look for the current stage (sky, fog, weather, torch).
+  private loadedStageId = 1;
+  private preset: HuntWorldPreset = getHuntWorldPreset(1);
+  private weatherFx: THREE.Object3D[] = [];
+  private rain: THREE.LineSegments | null = null;
+  private torch: THREE.SpotLight | null = null;
+  private lightningTimer = 4;
+  private lightningFlash = 0;
+  private baseHemiIntensity = 1;
+  private worldHemi: THREE.HemisphereLight | null = null;
+  private skyGroup: THREE.Group | null = null;
   private boltCoreMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   private boltHaloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.52 });
   private sparkBlueMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
@@ -228,6 +244,9 @@ export class Hunt3DEngine {
     this.heroId = storage.getSelectedCharacter();
     this.setHeroCharacter(this.heroId);
     this.loadWorldForStage(1);
+    void assetKit.load().then((ok) => {
+      if (ok && this.phase !== 'playing') this.loadWorldForStage(this.loadedStageId);
+    });
     this.bindEvents();
     this.resize();
     this.lastFrameAt = performance.now();
@@ -367,7 +386,7 @@ export class Hunt3DEngine {
       this.scene.remove(this.worldData.root);
       this.worldData.root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
-        if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
+        if (mesh.geometry && !mesh.userData.kitShared && typeof mesh.geometry.dispose === 'function') {
           mesh.geometry.dispose();
         }
       });
@@ -382,14 +401,256 @@ export class Hunt3DEngine {
     }
 
     this.scene.add(this.worldData.root);
-    this.scene.background = new THREE.Color(this.worldData.skyHex);
-    this.scene.fog = new THREE.FogExp2(this.worldData.skyHex, cfg.huntZone === 'city' ? 0.011 : 0.014);
+    this.loadedStageId = stageId;
+    this.applyWorldPreset(getHuntWorldPreset(stageId), cfg.huntZone === 'city');
 
     this.playerX = this.worldData.playerStart.x;
     this.playerY = this.worldData.playerStart.y;
     this.playerZ = this.worldData.playerStart.z;
     this.yaw = this.worldData.playerStart.yaw;
     this.pitch = -0.06;
+  }
+
+  /** Dresses the freshly built world for tonight: sky, fog, light colours, weather, torch. */
+  private applyWorldPreset(preset: HuntWorldPreset, isCity: boolean): void {
+    this.preset = preset;
+    this.clearWeatherFx();
+    this.scene.background = new THREE.Color(preset.skyHex);
+    this.scene.fog = new THREE.FogExp2(preset.fogHex, preset.fogDensity);
+    if (this.renderer) this.renderer.toneMappingExposure = preset.exposure;
+    this.rebuildSkyGlow(preset);
+    this.addSkyDome(preset);
+
+    this.worldHemi = null;
+    let keySet = false;
+    this.worldData?.root.traverse((o) => {
+      const hemi = o as THREE.HemisphereLight;
+      if (hemi.isHemisphereLight && !this.worldHemi) {
+        hemi.color.setHex(preset.hemiSkyHex);
+        hemi.groundColor.setHex(preset.hemiGroundHex);
+        hemi.intensity = preset.hemiIntensity;
+        this.worldHemi = hemi;
+        return;
+      }
+      const dir = o as THREE.DirectionalLight;
+      if (dir.isDirectionalLight && !keySet) {
+        dir.color.setHex(preset.keyHex);
+        dir.intensity = preset.keyIntensity;
+        keySet = true;
+        return;
+      }
+      // Power cut: every lamp and bulb in the world goes dark.
+      const pt = o as THREE.PointLight;
+      if (preset.torch && pt.isPointLight) pt.intensity *= 0.08;
+    });
+    this.baseHemiIntensity = preset.hemiIntensity;
+
+    if (preset.weather === 'rain' || preset.weather === 'storm') this.addRain();
+    if (preset.stringLights?.length) this.addStringLights(preset.stringLights, isCity);
+    if (preset.torch) this.addTorch();
+    this.lightningTimer = 3 + Math.random() * 4;
+    this.lightningFlash = 0;
+  }
+
+  /** Re-bakes the image-based fill light in tonight's colours (it was a fixed cream glow before). */
+  private rebuildSkyGlow(preset: HuntWorldPreset): void {
+    this.scene.environmentIntensity = preset.envIntensity;
+    if (!this.renderer) return;
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(preset.hemiGroundHex);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(8, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: preset.hemiSkyHex, side: THREE.BackSide })
+      );
+      envScene.add(dome);
+      const old = this.scene.environment;
+      this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+      old?.dispose();
+      dome.geometry.dispose();
+      (dome.material as THREE.Material).dispose();
+      pmrem.dispose();
+    } catch {
+      // keep the previous environment if PMREM is unavailable
+    }
+  }
+
+  /** Gradient sky dome (zenith = sky colour, horizon = fog colour) plus the moon. */
+  private addSkyDome(preset: HuntWorldPreset): void {
+    const geo = new THREE.SphereGeometry(160, 24, 12);
+    const pos = geo.getAttribute('position');
+    const colors = new Float32Array(pos.count * 3);
+    const top = new THREE.Color(preset.skyHex);
+    const horizon = new THREE.Color(preset.fogHex);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const t = THREE.MathUtils.clamp(pos.getY(i) / 160, 0, 1);
+      c.copy(horizon).lerp(top, Math.pow(t, 0.55));
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const sky = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
+    );
+    sky.renderOrder = -10;
+    const group = new THREE.Group();
+    group.add(sky);
+    if (preset.moonHex !== undefined) {
+      const elev = (preset.moonHeight ?? 0.35) * (Math.PI / 2);
+      const moon = new THREE.Mesh(
+        new THREE.CircleGeometry(preset.moonSize ?? 6, 32),
+        new THREE.MeshBasicMaterial({ color: preset.moonHex, fog: false, depthWrite: false })
+      );
+      const dist = 150;
+      moon.position.set(Math.cos(elev) * dist * 0.6, Math.sin(elev) * dist, -Math.cos(elev) * dist * 0.8);
+      moon.lookAt(0, 0, 0);
+      moon.renderOrder = -9;
+      const halo = new THREE.Mesh(
+        new THREE.CircleGeometry((preset.moonSize ?? 6) * 2.2, 32),
+        new THREE.MeshBasicMaterial({ color: preset.moonHex, transparent: true, opacity: 0.12, fog: false, depthWrite: false })
+      );
+      halo.position.copy(moon.position).multiplyScalar(1.01);
+      halo.lookAt(0, 0, 0);
+      halo.renderOrder = -9;
+      group.add(halo, moon);
+    }
+    this.scene.add(group);
+    this.weatherFx.push(group);
+    this.skyGroup = group;
+  }
+
+  private clearWeatherFx(): void {
+    for (const o of this.weatherFx) {
+      o.parent?.remove(o);
+      o.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry && !m.userData.kitShared) m.geometry.dispose();
+      });
+    }
+    this.weatherFx = [];
+    this.skyGroup = null;
+    this.rain = null;
+    this.torch = null;
+  }
+
+  /** Rain: short falling streaks in a box that follows the player. */
+  private addRain(): void {
+    const count = 1400;
+    const pos = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const x = (Math.random() - 0.5) * 40;
+      const y = Math.random() * 18;
+      const z = (Math.random() - 0.5) * 40;
+      pos.set([x, y, z, x + 0.04, y - 0.55, z], i * 6);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0xa9c7d8, transparent: true, opacity: 0.42, fog: true });
+    this.rain = new THREE.LineSegments(geo, mat);
+    this.rain.frustumCulled = false;
+    this.scene.add(this.rain);
+    this.weatherFx.push(this.rain);
+  }
+
+  /** Festival string lights: strands of coloured bulbs sagging between poles, plus two coloured glows. */
+  private addStringLights(colors: number[], isCity: boolean): void {
+    const group = new THREE.Group();
+    const strands: Array<[THREE.Vector3, THREE.Vector3]> = isCity
+      ? [
+        [new THREE.Vector3(-9, 4.6, -3), new THREE.Vector3(9, 4.6, -3)],
+        [new THREE.Vector3(-9, 4.6, 3), new THREE.Vector3(9, 4.6, 3)],
+        [new THREE.Vector3(-9, 4.6, 9), new THREE.Vector3(9, 4.6, 9)],
+        [new THREE.Vector3(-4.5, 4.8, -9), new THREE.Vector3(-4.5, 4.8, 12)],
+        [new THREE.Vector3(4.5, 4.8, -9), new THREE.Vector3(4.5, 4.8, 12)],
+      ]
+      : [
+        [new THREE.Vector3(-20, 2.6, 17.6), new THREE.Vector3(20, 2.6, 17.6)],
+        [new THREE.Vector3(-12, 4.4, 5.2), new THREE.Vector3(12, 4.4, 5.2)],
+        [new THREE.Vector3(-12, 4.4, 5.2), new THREE.Vector3(-20, 2.6, 17.6)],
+        [new THREE.Vector3(12, 4.4, 5.2), new THREE.Vector3(20, 2.6, 17.6)],
+      ];
+    const bulbGeo = new THREE.SphereGeometry(0.075, 6, 4);
+    const perStrand = 44;
+    const wirePts: number[] = [];
+    const bulbs = new THREE.InstancedMesh(bulbGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), strands.length * perStrand);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let n = 0;
+    for (const [a, b] of strands) {
+      for (let i = 0; i < perStrand; i++) {
+        const t = i / (perStrand - 1);
+        const p = a.clone().lerp(b, t);
+        p.y -= Math.sin(t * Math.PI) * 0.9; // sag
+        if (i > 0) {
+          const q = a.clone().lerp(b, (i - 1) / (perStrand - 1));
+          q.y -= Math.sin(((i - 1) / (perStrand - 1)) * Math.PI) * 0.9;
+          wirePts.push(q.x, q.y + 0.08, q.z, p.x, p.y + 0.08, p.z);
+        }
+        m.makeTranslation(p.x, p.y, p.z);
+        bulbs.setMatrixAt(n, m);
+        bulbs.setColorAt(n, c.setHex(colors[n % colors.length]));
+        n++;
+      }
+    }
+    group.add(bulbs);
+    const wireGeo = new THREE.BufferGeometry();
+    wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
+    group.add(new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x1a1a1a })));
+    for (let i = 0; i < 2; i++) {
+      const glow = new THREE.PointLight(colors[i % colors.length], 30, 26, 1.6);
+      glow.position.set(isCity ? (i ? 6 : -6) : (i ? 8 : -8), 4.2, isCity ? 0 : 10);
+      group.add(glow);
+    }
+    this.scene.add(group);
+    this.weatherFx.push(group);
+  }
+
+  /** Power-cut torch: a spotlight carried by the camera. */
+  private addTorch(): void {
+    const torch = new THREE.SpotLight(0xfff1c9, 60, 26, Math.PI / 7, 0.45, 1.4);
+    torch.castShadow = false;
+    this.scene.add(torch, torch.target);
+    this.torch = torch;
+    this.weatherFx.push(torch, torch.target);
+  }
+
+  private updateWeather(dt: number): void {
+    if (this.skyGroup) this.skyGroup.position.copy(this.camera.position);
+    if (this.rain) {
+      const pos = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      const fall = dt * (this.preset.weather === 'storm' ? 26 : 20);
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 1] -= fall;
+        arr[i + 4] -= fall;
+        if (arr[i + 4] < 0) {
+          const y = 16 + Math.random() * 3;
+          arr[i + 1] = y;
+          arr[i + 4] = y - 0.55;
+        }
+      }
+      pos.needsUpdate = true;
+      this.rain.position.set(this.camera.position.x, 0, this.camera.position.z);
+    }
+    if (this.preset.weather === 'storm' && this.worldHemi) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 0.35;
+        this.lightningTimer = 4 + Math.random() * 6;
+      }
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt);
+      const flicker = this.lightningFlash > 0 ? (Math.sin(this.lightningFlash * 60) > 0 ? 3.2 : 1.4) : 1;
+      this.worldHemi.intensity = this.baseHemiIntensity * flicker;
+    }
+    if (this.torch) {
+      this.torch.position.copy(this.camera.position);
+      const dir = new THREE.Vector3();
+      this.camera.getWorldDirection(dir);
+      this.torch.target.position.copy(this.camera.position).addScaledVector(dir, 8);
+      this.torch.target.updateMatrixWorld();
+    }
   }
 
   getPhase(): GamePhase {
@@ -791,7 +1052,7 @@ export class Hunt3DEngine {
     this.zoneOutside = false;
     this.zoneOutsideSec = 0;
     this.zoneRingMesh.visible = Boolean(this.level.hasShrinkZone);
-    this.killFeedText = this.level.hasShrinkZone ? '🔵 SAFE ZONE ACTIVE · Loot Crates & Climb 2F!' : '🏠 COMPOUND DROP · Climb Stairs & Clear Swarms!';
+    this.killFeedText = `${this.preset.label}. ${this.level.hasShrinkZone ? 'The net zone is closing, stay inside it.' : 'Find the swarm and clear it.'}`;
     this.killFeedTimer = 3.2;
     this.shootCooldown = 0;
     this.shootRecoil = 0;
@@ -808,7 +1069,7 @@ export class Hunt3DEngine {
     this.joyX = 0;
     this.joyY = 0;
 
-    // Seed initial room/street targets & 4 tactical PUBG supply/airdrop crates
+    // Seed initial room/street targets and 4 supply crates
     const spots = this.worldData?.spawnPoints ?? [];
     for (let i = 0; i < Math.min(4, Math.max(3, spots.length)); i++) {
       this.spawnBugAtSpot(spots[i % spots.length]);
@@ -840,6 +1101,10 @@ export class Hunt3DEngine {
             ? this.bugMatTank
             : this.bugMatNormal;
 
+    const kitBug = this.buildKitMosquito(kind, sc);
+    if (kitBug) {
+      g.add(kitBug.root);
+    }
     const body = new THREE.Mesh(this.bugBodyGeo, mat);
     body.scale.set(0.8 * sc, 0.75 * sc, 1.5 * sc);
     const head = new THREE.Mesh(this.bugHeadGeo, mat);
@@ -870,7 +1135,7 @@ export class Hunt3DEngine {
       g.add(shieldRing);
     }
 
-    g.add(body, head, eyeL, eyeR, wingL, wingR);
+    if (!kitBug) g.add(body, head, eyeL, eyeR, wingL, wingR);
 
     const ox = (Math.random() - 0.5) * 2.2;
     const oz = (Math.random() - 0.5) * 2.2;
@@ -883,8 +1148,8 @@ export class Hunt3DEngine {
     const hp = kind === 'boss' ? 7 : kind === 'tank' ? 2 : 1;
     const bug: HuntBug = {
       mesh: g,
-      wingL,
-      wingR,
+      wingL: kitBug?.wingL ?? wingL,
+      wingR: kitBug?.wingR ?? wingR,
       shieldRing,
       kind,
       roomLabel: sp.label,
@@ -906,6 +1171,57 @@ export class Hunt3DEngine {
     if (kind === 'boss') {
       this.bossBug = bug;
     }
+  }
+
+  /**
+   * Blender-kit mosquito: striped body, glowing eyes, translucent wings that the
+   * simulation flaps through wingL/wingR. Returns null until the kit has loaded.
+   */
+  private buildKitMosquito(
+    kind: HuntBug['kind'],
+    sc: number
+  ): { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D } | null {
+    const body = assetKit.clone('mosq_body');
+    const eyes = assetKit.clone('mosq_eyes');
+    const wingL = assetKit.clone('mosq_wing');
+    const wingR = assetKit.clone('mosq_wing');
+    if (!body || !eyes || !wingL || !wingR) return null;
+
+    const tint: Record<string, number> = { singer: 0x9d2bb5, tank: 0xb5541f, boss: 0x7a0f1f };
+    if (tint[kind]) {
+      let bodyMat = this.kitBodyMats.get(kind);
+      body.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+        if (!mesh.isMesh || !m || m.name !== 'mosq_body') return;
+        if (!bodyMat) {
+          const tinted = m.clone();
+          tinted.color.setHex(tint[kind]);
+          if (kind === 'tank') tinted.metalness = 0.55;
+          bodyMat = tinted;
+          this.kitBodyMats.set(kind, tinted);
+        }
+        mesh.material = bodyMat;
+      });
+    }
+    if (kind === 'boss') {
+      eyes.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) mesh.material = this.eyeGoldMat;
+      });
+    }
+
+    const root = new THREE.Group();
+    const s = sc * 1.15;
+    root.scale.setScalar(s);
+    wingL.position.set(0.05, 0.14, -0.04);
+    wingR.position.set(-0.05, 0.14, -0.04);
+    wingR.scale.x = -1;
+    root.add(body, eyes, wingL, wingR);
+    root.traverse((o) => {
+      o.userData.kitShared = true;
+    });
+    return { root, wingL, wingR };
   }
 
   private spawnPickup(forceKind?: HuntPickup['kind']): void {
@@ -1064,6 +1380,8 @@ export class Hunt3DEngine {
       this.updateMenuShowcase(dt);
     }
 
+    this.updateWeather(dt);
+
     if (this.renderer) {
       this.renderer.render(this.scene, this.camera);
     }
@@ -1164,7 +1482,7 @@ export class Hunt3DEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // PUBG Shrinking Blue Zone
+    // Shrinking mosquito-net zone
     if (this.level.hasShrinkZone) {
       const minZone = this.level.huntZone === 'city' ? 16 : 11;
       const maxZone = this.level.huntZone === 'city' ? 46 : 32;
@@ -1410,7 +1728,7 @@ export class Hunt3DEngine {
       this.emitHud(nearestBug, nearestDist);
     }
 
-    // Collect PUBG Supply & Airdrop Crates (Ammo, Medkit, Shotgun, Carbine, Adrenaline/Battery)
+    // Collect supply crates (Ammo, Medkit, Shotgun, Carbine, Adrenaline/Battery)
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const pk = this.pickups[i];
       pk.bobPhase += dt * 3.5;

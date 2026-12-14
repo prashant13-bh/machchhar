@@ -17,6 +17,7 @@
     "@capacitor-community/admob": "^6.2.0",
     "@capacitor/android": "^6.2.0",
     "@capacitor/core": "^6.2.0",
+    "@fontsource/baloo-2": "^5.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

@@ -1871,7 +1871,7 @@ export class GameEngine {
       this.props.fanTurboMs = 5000;
       this.tracers.push({ x1: mx, y1: my, x2: 240, y2: 26, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
       audioEngine.playPowerUp('coil');
-      this.addFloatingText(LAYOUT.fan.x, 74, '🌀 HAWA KHAA! TURBO FAN!', '#38bdf8', 1.1);
+      this.addFloatingText(LAYOUT.fan.x, LAYOUT.fan.y + 46, '🌀 HAWA KHAA! TURBO FAN!', '#38bdf8', 1.1);
       return true;
     }
     if (Math.hypot(cx - LAYOUT.clock.x, cy - LAYOUT.clock.y) <= 28) {
