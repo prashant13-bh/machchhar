@@ -960,8 +960,9 @@ export class Hunt3DEngine {
     const mult = computeComboMultiplier(this.combo);
     const pts = b.kind === 'boss' ? 900 : b.kind === 'singer' ? 280 : b.kind === 'tank' ? 220 : 140;
     this.score += pts * mult * this.scoreMultiplier;
-    const weaponTag = fromBat ? '⚡ Bat' : this.weaponKind === 'shotgun' ? '💥 Shotgun' : this.weaponKind === 'carbine' ? '🔥 Carbine' : '🔫 Blaster';
-    this.killFeedText = `${weaponTag} eliminated ${b.kind.toUpperCase()} (${b.roomLabel})`;
+    const weaponTag = fromBat ? 'bat' : this.weaponKind === 'shotgun' ? 'shotgun' : this.weaponKind === 'carbine' ? 'carbine' : 'blaster';
+    const bugName = b.kind === 'boss' ? 'the boss' : b.kind === 'singer' ? 'a singer' : b.kind === 'tank' ? 'a tank' : 'a mosquito';
+    this.killFeedText = `Got ${bugName} with the ${weaponTag}, ${b.roomLabel}`;
     this.killFeedTimer = 2.6;
 
     if (b.kind === 'boss') {
@@ -1420,7 +1421,7 @@ export class Hunt3DEngine {
           this.zoneOutsideSec = 0;
           this.hearts = Math.max(0, this.hearts - 1);
           this.bitesTaken += 1;
-          this.killFeedText = '🔵 SWARM ZONE DAMAGE! Run inside the Blue Circle!';
+          this.killFeedText = 'You are outside the net zone. Get back inside the blue circle.';
           this.killFeedTimer = 2.4;
           nativeBridge.haptic('hit');
           if (this.hearts <= 0) {
@@ -1591,7 +1592,7 @@ export class Hunt3DEngine {
         this.hearts = Math.max(0, this.hearts - 1);
         this.bitesTaken += 1;
         this.combo = 0;
-        this.killFeedText = `🦟 BITTEN by ${b.kind.toUpperCase()}! (${this.hearts}/${this.maxHearts} HP)`;
+        this.killFeedText = `Bitten. ${this.hearts} of ${this.maxHearts} hearts left.`;
         this.killFeedTimer = 2.2;
         nativeBridge.haptic('hit');
         audioEngine.playMeme('memeBaapRe', true);
@@ -1657,7 +1658,7 @@ export class Hunt3DEngine {
         if (pk.kind === 'ammo') {
           this.bulletsRemaining += 8;
           this.blasterAmmo = Math.min(MAX_CLIP_AMMO, this.blasterAmmo + 8);
-          this.killFeedText = '📦 LOOTED +8 AMMO CRATE!';
+          this.killFeedText = 'Ammo crate: +8 bullets';
         } else if (pk.kind === 'medkit') {
           if (this.hearts < this.maxHearts) {
             this.hearts += 1;
@@ -1665,24 +1666,24 @@ export class Hunt3DEngine {
           } else {
             this.timeLeftSec += 15;
           }
-          this.killFeedText = '🩹 MEDKIT APPLIED! (+1 HP / +15s)';
+          this.killFeedText = 'Medkit: +1 heart and +15 seconds';
         } else if (pk.kind === 'shotgun') {
           this.weaponKind = 'shotgun';
           this.bulletsRemaining += 6;
           this.blasterAmmo = Math.min(MAX_CLIP_AMMO, this.blasterAmmo + 6);
-          this.killFeedText = '💥 EQUIPPED SPREAD SHOTGUN (5-Pellet Blast)!';
+          this.killFeedText = 'Picked up the shotgun: 5 pellets per shot';
         } else if (pk.kind === 'carbine') {
           this.weaponKind = 'carbine';
           this.bulletsRemaining += 10;
           this.blasterAmmo = Math.min(MAX_CLIP_AMMO, this.blasterAmmo + 10);
-          this.killFeedText = '🔥 EQUIPPED RAPID CARBINE (+10 Ammo)!';
+          this.killFeedText = 'Picked up the carbine: +10 bullets';
         } else if (pk.kind === 'adrenaline' || pk.kind === 'time') {
           this.timeLeftSec += 12;
           this.batChargePct = Math.min(100, this.batChargePct + 45);
-          this.killFeedText = '💉 ADRENALINE SHOT! (+12s & +45% Bat Zap)';
+          this.killFeedText = 'Adrenaline: +12 seconds and +45% bat charge';
         } else {
           this.batChargePct = Math.min(100, this.batChargePct + 35);
-          this.killFeedText = '⚡ BAT BATTERY CHARGED (+35%)!';
+          this.killFeedText = 'Bat battery: +35% charge';
         }
         this.killFeedTimer = 2.6;
         audioEngine.playPowerUp('coil');
@@ -1754,7 +1755,7 @@ export class Hunt3DEngine {
   }
 
   private formatRadarHint(bug: HuntBug | null, dist: number): string {
-    if (!bug) return 'Scanning Area...';
+    if (!bug) return 'Looking for mosquitoes';
     const ddx = bug.x - this.playerX;
     const ddz = bug.z - this.playerZ;
     const angleToBug = Math.atan2(-ddx, -ddz);
@@ -1763,13 +1764,13 @@ export class Hunt3DEngine {
     while (rel < -Math.PI) rel += Math.PI * 2;
     const dir =
       Math.abs(rel) < 0.55
-        ? '⬆️ Ahead'
+        ? 'ahead'
         : Math.abs(rel) > 2.45
-          ? '⬇️ Behind'
+          ? 'behind you'
           : rel > 0
-            ? '⬅️ Left'
-            : '➡️ Right';
-    return `📍 ${Math.max(1, Math.round(dist))}m ${dir} · ${bug.roomLabel}`;
+            ? 'to your left'
+            : 'to your right';
+    return `Nearest mosquito ${Math.max(1, Math.round(dist))} m ${dir}, ${bug.roomLabel}`;
   }
 
   private checkWinCondition(): boolean {

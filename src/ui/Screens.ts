@@ -510,7 +510,7 @@ export class UIController {
       if (isHunt) {
         const bites = hud.bitesCount ?? 0;
         const maxBites = hud.maxBites ?? hud.maxHearts;
-        heartsEl.textContent = `🩸 ${bites}/${maxBites} · ${'❤️'.repeat(hud.hearts)}${'🖤'.repeat(Math.max(0, hud.maxHearts - hud.hearts))}`;
+        heartsEl.innerHTML = `<span class="hud-bites">Bites ${bites}/${maxBites}</span>${this.heartsHtml(hud.hearts, hud.maxHearts)}`;
         if (bites > this.lastHuntBitesShown) {
           this.lastHuntBitesShown = bites;
           const flash = this.root.querySelector('#hunt-bite-flash');
@@ -520,7 +520,7 @@ export class UIController {
           }
         }
       } else {
-        heartsEl.textContent = '❤️'.repeat(hud.hearts) + '🖤'.repeat(Math.max(0, hud.maxHearts - hud.hearts));
+        heartsEl.innerHTML = this.heartsHtml(hud.hearts, hud.maxHearts);
       }
     }
     const timerEl = this.root.querySelector('#hud-timer');
@@ -529,7 +529,7 @@ export class UIController {
         const sec = Math.max(0, Math.ceil(hud.timeLeftSec));
         const m = Math.floor(sec / 60);
         const s = sec % 60;
-        timerEl.textContent = `⏱️ ${m}:${String(s).padStart(2, '0')}`;
+        timerEl.textContent = `${m}:${String(s).padStart(2, '0')}`;
         timerEl.classList.toggle('is-low', sec <= 18);
         timerEl.classList.remove('hidden');
       } else {
@@ -544,14 +544,14 @@ export class UIController {
     if (goalEl) {
       if (hud.mode === 'endless') {
         if (goalTextEl) {
-          goalTextEl.textContent = `${isAny3d ? '3D Endless · ' : ''}${hud.kills} Blasted`;
+          goalTextEl.textContent = `Endless: ${hud.kills} mosquitoes`;
         }
         if (goalFillEl) goalFillEl.style.width = '100%';
       } else {
         const pct = Math.min(100, Math.round((hud.kills / Math.max(1, hud.targetKills)) * 100));
-        const label = isHunt ? `Hunt ${hud.levelId}` : hud.playStyle === 'runner3d' ? `Run ${hud.levelId}` : `Night ${hud.levelId}`;
+        const label = isHunt ? `Stage ${hud.levelId}` : hud.playStyle === 'runner3d' ? `Run ${hud.levelId}` : `Night ${hud.levelId}`;
         if (goalTextEl) {
-          goalTextEl.textContent = `🎯 ${label} · ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}`;
+          goalTextEl.textContent = `${label}: ${Math.min(hud.kills, hud.targetKills)}/${hud.targetKills}`;
         }
         if (goalFillEl) {
           goalFillEl.style.width = `${pct}%`;
@@ -570,28 +570,23 @@ export class UIController {
       const charge = Math.min(100, Math.max(0, Math.round(hud.shockwavePct ?? 0)));
       const clip = hud.blasterAmmo ?? hud.ammo;
       const clipMax = hud.blasterMaxAmmo ?? hud.maxAmmo;
-      const reserveTag = hud.mode === 'endless' ? '♾️' : `${hud.bulletsRemaining}/${hud.totalBullets}`;
-      const wIcon = hud.weaponKind === 'shotgun' ? '💥' : hud.weaponKind === 'carbine' ? '🔥' : '🔫';
+      const reserveTag = hud.mode === 'endless' ? 'unlimited' : `${hud.bulletsRemaining}/${hud.totalBullets}`;
       if (ammoTextEl) {
-        if (hud.mode === 'campaign' && hud.bulletsRemaining <= 0) {
-          ammoTextEl.textContent = `${wIcon} 0/${hud.totalBullets} · BAT CHARGES: ⚡ ${charge}%`;
-          ammoTextEl.style.color = 'var(--accent-pink)';
-        } else {
-          ammoTextEl.textContent =
-            hud.reloadMs > 0
-              ? `🔄 RELOAD · ${reserveTag} · ⚡ ${charge}%`
-              : charge >= 100
-                ? `${wIcon} ${clip}/${clipMax} · ${reserveTag} · ⚡ MAX!`
-                : `${wIcon} ${clip}/${clipMax} · ${reserveTag} · ⚡ ${charge}%`;
-          ammoTextEl.style.color = charge >= 100 ? 'var(--accent-gold-ink)' : 'var(--accent-sky)';
-        }
+        const noBullets = hud.mode === 'campaign' && hud.bulletsRemaining <= 0;
+        ammoTextEl.textContent = noBullets
+          ? `No bullets left. Use the bat`
+          : hud.reloadMs > 0
+            ? `Reloading · ${reserveTag}`
+            : `${clip}/${clipMax} · ${reserveTag}`;
+        ammoTextEl.classList.toggle('is-empty', noBullets);
+        ammoTextEl.style.color = '';
       }
       if (aimBtn) {
         aimBtn.classList.toggle('hidden', !isHunt);
         aimBtn.classList.toggle('is-active', Boolean(hud.adsZoom));
       }
       if (aimLbl) {
-        aimLbl.textContent = hud.adsZoom ? '2X ON' : 'AIM';
+        aimLbl.textContent = hud.adsZoom ? '2x on' : 'Aim';
       }
       if (shootBtn) {
         shootBtn.classList.remove('hidden');
@@ -608,7 +603,7 @@ export class UIController {
         batBtn.classList.toggle('is-bat-hot', Boolean(hud.batInRange) && charge < 100);
       }
       if (batLbl) {
-        batLbl.textContent = charge >= 100 ? 'MEGA!' : hud.batInRange ? `HIT ${charge}%` : `${charge}%`;
+        batLbl.textContent = charge >= 100 ? 'Ready' : hud.batInRange ? `Swing ${charge}%` : `Bat ${charge}%`;
       }
     } else {
       if (aimBtn) aimBtn.classList.add('hidden');
@@ -617,17 +612,15 @@ export class UIController {
       if (jumpBtn) jumpBtn.classList.add('hidden');
       if (reloadBtn) reloadBtn.classList.add('hidden');
       if (ammoTextEl) {
+        ammoTextEl.style.color = '';
+        ammoTextEl.classList.toggle('is-empty', hud.mode === 'campaign' && hud.bulletsRemaining <= 4 && hud.racketMs <= 0);
         if (hud.racketMs > 0) {
-          ammoTextEl.textContent = '⚡ INFINITE ZAP';
-          ammoTextEl.style.color = 'var(--accent-sky)';
+          ammoTextEl.textContent = 'Free zap active';
         } else if (hud.reloadMs > 0) {
-          ammoTextEl.textContent = 'RELOADING...';
-          ammoTextEl.style.color = 'var(--accent-orange)';
+          ammoTextEl.textContent = 'Reloading';
         } else {
-          const bullets = '🔸'.repeat(hud.ammo) + '▫️'.repeat(Math.max(0, hud.maxAmmo - hud.ammo));
-          ammoTextEl.textContent =
-            hud.mode === 'endless' ? `${bullets} · ♾️` : `${bullets} · ${hud.bulletsRemaining}/${hud.totalBullets} 🔫`;
-          ammoTextEl.style.color = hud.bulletsRemaining <= 4 ? 'var(--accent-sky)' : '';
+          const reserve = hud.mode === 'endless' ? 'unlimited' : `${hud.bulletsRemaining}/${hud.totalBullets}`;
+          ammoTextEl.textContent = `${hud.ammo}/${hud.maxAmmo} · ${reserve}`;
         }
       }
     }
@@ -640,7 +633,7 @@ export class UIController {
     if (comboEl) {
       if (hud.combo >= 2) {
         const fever = hud.combo >= 5;
-        comboEl.textContent = fever ? `🔥 x${hud.combo} FEVER` : `x${hud.combo} COMBO`;
+        comboEl.textContent = fever ? `x${hud.combo} fever` : `x${hud.combo} combo`;
         comboEl.classList.toggle('combo-fever', fever);
         comboEl.classList.remove('hidden');
       } else {
@@ -659,13 +652,13 @@ export class UIController {
     if (tagsEl) {
       const tags: string[] = [];
       if (hud.racketMs > 0) {
-        tags.push(`<span class="powerup-tag" style="color:var(--accent-sky)">ZAP ${(hud.racketMs / 1000).toFixed(1)}s</span>`);
+        tags.push(`<span class="powerup-tag">Zap ${(hud.racketMs / 1000).toFixed(1)}s</span>`);
       }
       if (hud.coilMs > 0) {
-        tags.push(`<span class="powerup-tag" style="color:#7c3aed">COIL ${(hud.coilMs / 1000).toFixed(1)}s</span>`);
+        tags.push(`<span class="powerup-tag">Coil ${(hud.coilMs / 1000).toFixed(1)}s</span>`);
       }
       if (hud.scoreMultiplier > 1) {
-        tags.push(`<span class="powerup-tag" style="color:var(--accent-gold-ink)">${hud.scoreMultiplier}X SCORE</span>`);
+        tags.push(`<span class="powerup-tag">${hud.scoreMultiplier}x score</span>`);
       }
       tagsEl.innerHTML = tags.join('');
     }
@@ -675,13 +668,13 @@ export class UIController {
         const deg = hud.yawDeg ?? 0;
         const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
         const cardinal = dirs[Math.round(deg / 45) % 8];
-        const floorTag = hud.floorNum === 2 ? '2F ROOF' : '1F';
+        const floorTag = hud.floorNum === 2 ? 'Roof' : 'Ground floor';
         const zoneTag = hud.zoneOutside
-          ? ' · ⚠️ OUTSIDE ZONE!'
+          ? ' · Outside the zone'
           : hud.zoneRadius
-            ? ` · 🔵 ${hud.zoneRadius}m`
+            ? ` · Zone ${hud.zoneRadius} m`
             : '';
-        compassEl.textContent = `🏠 ${floorTag} · 🧭 ${cardinal} ${deg}°${zoneTag}`;
+        compassEl.textContent = `${floorTag} · ${cardinal} ${deg}°${zoneTag}`;
         compassEl.classList.toggle('is-danger', Boolean(hud.zoneOutside));
         compassEl.classList.remove('hidden');
       } else {
@@ -843,6 +836,11 @@ export class UIController {
   }
 
   /** Drops leading emoji/arrows and shouting caps from translated labels: "▶ PLAY NIGHT" -> "Play night". */
+  private heartsHtml(on: number, max: number): string {
+    const off = Math.max(0, max - on);
+    return `<span class="hud-heart-row" aria-label="${on} of ${max} hearts"><span class="hud-heart-on">${'♥'.repeat(Math.max(0, on))}</span><span class="hud-heart-off">${'♥'.repeat(off)}</span></span>`;
+  }
+
   private plainLabel(label: string): string {
     const stripped = label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
     const isShouting = /^[\x20-\x7E]+$/.test(stripped) && /[A-Z]{3}/.test(stripped) && stripped === stripped.toUpperCase();
@@ -2181,9 +2179,9 @@ export class UIController {
       <div id="hunt-bite-flash" class="hunt-bite-flash" aria-hidden="true"></div>
       <div class="hud-bar">
         <div class="hud-group">
-          <div id="hud-hearts" class="hud-pill">${isHunt ? `🩸 0/${storage.getHuntBiteLimit()} · ❤️❤️❤️` : '❤️❤️❤️❤️'}</div>
-          <div id="hud-goal" class="hud-pill"><div class="hud-goal-stack"><span id="hud-goal-text">${isHunt ? 'Hunt 1 · 0/10' : is3d ? 'Run 1 · 0/13' : 'Night 1 · 0/8'}</span><span class="hud-goal-track"><span id="hud-goal-fill" class="hud-goal-fill" style="width:0%"></span></span></div></div>
-          <button id="hud-ammo" class="hud-pill hud-ammo-btn" type="button" title="${is3d ? 'Tap or R to Reload Blaster' : 'Tap or press R to reload'}"><span id="hud-ammo-text">${is3d ? '🔫 12/12 · 23/23 · ⚡ 25%' : '🔸🔸🔸🔸🔸🔸 · 14/14 🔫'}</span></button>
+          <div id="hud-hearts" class="hud-pill hud-hearts">${isHunt ? `<span class="hud-bites">Bites 0/${storage.getHuntBiteLimit()}</span>${this.heartsHtml(3, 3)}` : this.heartsHtml(4, 4)}</div>
+          <div id="hud-goal" class="hud-pill"><div class="hud-goal-stack"><span id="hud-goal-text">${isHunt ? 'Stage 1: 0/10' : is3d ? 'Run 1: 0/13' : 'Night 1: 0/8'}</span><span class="hud-goal-track"><span id="hud-goal-fill" class="hud-goal-fill" style="width:0%"></span></span></div></div>
+          <button id="hud-ammo" class="hud-pill hud-ammo-btn" type="button" title="${is3d ? 'Tap or R to Reload Blaster' : 'Tap or press R to reload'}"><span id="hud-ammo-text">${is3d ? '12/12 · 23/23' : '6/6 · 14/14'}</span></button>
           ${is3d
         ? ''
         : `<div id="hud-noise" class="hud-pill hud-noise" role="meter" aria-label="Grandpa sleep meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -2194,16 +2192,16 @@ export class UIController {
         </div>
         <div class="hud-group" style="align-items:flex-end">
           <div class="hud-actions">
-            <div id="hud-timer" class="hud-pill hud-timer-pill ${isHunt ? '' : 'hidden'}">⏱️ 1:35</div>
+            <div id="hud-timer" class="hud-pill hud-timer-pill ${isHunt ? '' : 'hidden'}">1:35</div>
             <div id="hud-score" class="hud-pill">0 pts</div>
             <button id="hud-mute-btn" class="icon-btn" title="Sound (M)">${soundIcon}</button>
             <button id="hud-pause-btn" class="icon-btn" title="Pause (P)">${SVG.pause}</button>
           </div>
-          <div id="hud-combo" class="hud-pill hidden" style="color:var(--accent-gold-ink)">x2 COMBO</div>
+          <div id="hud-combo" class="hud-pill hud-combo hidden">x2 combo</div>
         </div>
       </div>
       ${isHunt
-        ? `<div id="hunt-compass" class="hunt-compass">🏠 1F · 🧭 N 0°</div>
+        ? `<div id="hunt-compass" class="hunt-compass">Ground floor · N 0°</div>
            <div id="hunt-minimap-wrap" class="hunt-minimap-wrap" aria-label="Tactical Mini-Map">
              <canvas id="hunt-minimap" width="96" height="96"></canvas>
            </div>
@@ -2221,16 +2219,16 @@ export class UIController {
         ${isHunt
           ? `<div id="hunt-joy-pad" class="hunt-joy-pad pubg-ctrl-pos" style="${this.getControlStyleAttr(layout.joy)}" aria-label="Move Joystick">
                <div class="hunt-joy-ring">
-                 <div id="hunt-joy-knob" class="hunt-joy-knob">WALK</div>
+                 <div id="hunt-joy-knob" class="hunt-joy-knob">Walk</div>
                </div>
              </div>`
           : ''
         }
-        <button id="hud-aim-btn" class="pubg-btn pubg-aim pubg-ctrl-pos ${isHunt ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.aim)}" type="button" title="Scope Zoom (V)">${SVG.scope}<span id="hud-aim-lbl" class="pubg-btn-lbl">AIM</span></button>
-        <button id="hud-jump-btn" class="pubg-btn pubg-jump pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.jump)}" type="button" title="Jump (${isHunt ? 'Shift' : 'W'})">${SVG.jump}<span class="pubg-btn-lbl">JUMP</span></button>
-        <button id="hud-bat-btn" class="pubg-btn pubg-bat pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.bat)}" type="button" title="Electric Bat (Space)">${SVG.bat}<span id="hud-bat-lbl" class="pubg-btn-lbl">25%</span></button>
-        <button id="hud-reload-btn" class="pubg-btn pubg-reload pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.reload)}" type="button" title="Reload (R)">${SVG.reload}<span class="pubg-btn-lbl">R</span></button>
-        <button id="hud-shoot-btn" class="pubg-btn pubg-shoot pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.shoot)}" type="button" title="Shoot (J)">${SVG.fire}<span class="pubg-btn-lbl">FIRE</span></button>
+        <button id="hud-aim-btn" class="pubg-btn pubg-aim pubg-ctrl-pos ${isHunt ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.aim)}" type="button" title="Scope Zoom (V)">${SVG.scope}<span id="hud-aim-lbl" class="pubg-btn-lbl">Aim</span></button>
+        <button id="hud-jump-btn" class="pubg-btn pubg-jump pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.jump)}" type="button" title="Jump (${isHunt ? 'Shift' : 'W'})">${SVG.jump}<span class="pubg-btn-lbl">Jump</span></button>
+        <button id="hud-bat-btn" class="pubg-btn pubg-bat pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.bat)}" type="button" title="Electric Bat (Space)">${SVG.bat}<span id="hud-bat-lbl" class="pubg-btn-lbl">Bat 25%</span></button>
+        <button id="hud-reload-btn" class="pubg-btn pubg-reload pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.reload)}" type="button" title="Reload (R)">${SVG.reload}<span class="pubg-btn-lbl">Reload</span></button>
+        <button id="hud-shoot-btn" class="pubg-btn pubg-shoot pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.shoot)}" type="button" title="Shoot (J)">${SVG.fire}<span class="pubg-btn-lbl">Fire</span></button>
       </div>
     `;
 
@@ -2398,7 +2396,6 @@ export class UIController {
     const s = this.lastSummary;
     if (!s) return;
     const t = getStrings(storage.getLang());
-    const starsHtml = '⭐'.repeat(s.stars) + '☆'.repeat(3 - s.stars);
     const rank = s.rank ?? 'B';
     const rankInfo = RANK_META[rank];
     const isHunt = s.playStyle === 'hunt3d' || this.activeMode === 'hunt3d';
@@ -2409,9 +2406,14 @@ export class UIController {
       : is3d
         ? getRunnerLevelConfig(s.levelId + 1)
         : getLevelConfig(s.levelId + 1);
-    const nextTheme = getNightTheme(s.levelId + 1);
     const nextName = isHunt || is3d ? nextCfg.name : (t.nightNames[s.levelId + 1] ?? nextCfg.name);
     const curName = isHunt || is3d ? s.levelName : (t.nightNames[s.levelId] ?? s.levelName);
+    const kind = isHunt ? 'hunt' : is3d ? 'run' : 'sleep';
+    const stepWord = isHunt ? 'Stage' : is3d ? 'Run' : 'Night';
+    const nextId = isHunt ? Math.min(TOTAL_HUNT_LEVELS, s.levelId + 1) : s.levelId + 1;
+    const isFinal = (isHunt && s.levelId >= TOTAL_HUNT_LEVELS) || (is3d && s.levelId >= TOTAL_RUNNER_LEVELS);
+    const kicker = storage.getLang() === 'kn' ? this.plainLabel(t.winBadge) : `${stepWord} ${s.levelId} cleared`;
+    const stars = `<span class="ui-stars" aria-label="${s.stars} of 3 stars">${'★'.repeat(s.stars)}<span class="ui-stars-empty">${'★'.repeat(3 - s.stars)}</span></span>`;
 
     let extraWinNote = '';
     if (this.isDailyRaidRun) {
@@ -2419,45 +2421,47 @@ export class UIController {
       const raid = storage.claimDailyRaidReward();
       telemetry.log('daily_raid_clear', { game: gameKind, score: s.score, claimed: raid.claimed });
       extraWinNote = raid.claimed
-        ? `🔥 DAILY RAID CLEARED! +${raid.coins} 🪙 +250 City Pts`
-        : '🔥 DAILY RAID CLEARED! +250 City Pts';
+        ? `8 PM raid cleared: +${raid.coins} coins and +250 city points.`
+        : '8 PM raid cleared: +250 city points.';
     }
     if (this.pendingChallenge && gameKind === this.pendingChallenge.game && s.score >= this.pendingChallenge.targetScore) {
       const duelCoins = storage.recordChallengeWin();
       telemetry.log('challenge_won', { from: this.pendingChallenge.from, score: s.score });
-      extraWinNote = `⚔️ BEAT ${this.escapeHtml(this.pendingChallenge.from.toUpperCase())}'S DUEL! +${duelCoins} 🪙`;
+      extraWinNote = `You beat ${this.escapeHtml(this.pendingChallenge.from)}'s score: +${duelCoins} coins.`;
       this.pendingChallenge = null;
     }
 
+    const bulletsFact = isHunt
+      ? `<div><dt>Accuracy</dt><dd>${s.accuracy}%</dd></div>`
+      : `<div><dt>Bullets left</dt><dd>${s.bulletsLeft ?? 0} of ${s.totalBullets ?? 0}</dd></div>`;
+    const nextLabel = isFinal ? 'Play again' : `Next ${stepWord.toLowerCase()}`;
+
     this.root.innerHTML = `
-      <div class="screen-backdrop">
-        <div class="card">
-          <div class="game-badge">${t.winBadge}</div>
-          <h2>${this.escapeHtml(curName)} ${t.winTitleSuffix}</h2>
-          <div class="rank-emblem" style="border-color:${rankInfo.color}">
-            <strong style="color:${rankInfo.color}">RANK ${rank}</strong>
-            <span>${this.escapeHtml(rankInfo.title)}</span>
+      <div class="screen-backdrop ui-scrim">
+        <div class="card ui-sheet ui-result ui-lobby--${kind}">
+          <div class="ui-result-head">
+            <p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p>
+            ${stars}
           </div>
-          ${extraWinNote ? `<div class="goal-pill" style="background:rgba(74,222,128,0.16);border-color:#4ade80;color:#4ade80">${extraWinNote}</div>` : ''}
-          <div class="stars-display">${starsHtml}</div>
-          <div class="goal-pill">Up Next: ${this.escapeHtml(nextName)} (${isHunt ? `🏙️/🏠 3D Hunt · ${storage.getCity()}` : is3d ? '⚡ 3D Bat' : '🎯 Sniper'} · ${nextTheme.label})</div>
-          <div class="stats-row cols-4">
-            <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
-            <div class="stat-box"><strong>${s.kills} 🎯</strong><span>Targets</span></div>
-            <div class="stat-box"><strong>${s.bulletsLeft ?? 0}/${s.totalBullets ?? 0}</strong><span>Bullets Left</span></div>
-            <div class="stat-box"><strong>+${s.coinsEarned} 🪙</strong><span>Coins</span></div>
+          <h2 class="ui-sheet-title">${this.escapeHtml(curName)}</h2>
+          <p class="ui-result-rank">Rank <strong style="color:${rankInfo.color}">${rank}</strong>, ${this.escapeHtml(rankInfo.title)}</p>
+          ${extraWinNote ? `<p class="ui-result-note">${extraWinNote}</p>` : ''}
+          <dl class="ui-facts">
+            <div><dt>Score</dt><dd>${s.score.toLocaleString()}</dd></div>
+            <div><dt>Mosquitoes</dt><dd>${s.kills}</dd></div>
+            ${bulletsFact}
+            <div><dt>Coins</dt><dd>+${s.coinsEarned}</dd></div>
+          </dl>
+          ${isFinal ? '' : `<p class="ui-result-next">Next: ${this.escapeHtml(nextName)}</p>`}
+          <div class="ui-result-actions">
+            <button id="next-level-btn" class="ui-btn ui-btn--${kind} ui-btn--play">${nextLabel}</button>
+            ${adManager.hasRewardedAd() ? `<button id="double-coins-btn" class="ui-btn ui-btn--ghost" type="button">Watch ad: +${s.coinsEarned} coins</button>` : ''}
           </div>
-          <div class="btn-stack">
-            <button id="next-level-btn" class="btn-primary">${isHunt ? '🏠 NEXT 3D HUNT' : is3d ? '⚡ NEXT 3D RUN' : t.nextNightBtn} (${isHunt ? Math.min(TOTAL_HUNT_LEVELS, s.levelId + 1) : s.levelId + 1})</button>
-            ${adManager.hasRewardedAd() ? `<button id="double-coins-btn" class="btn-reward">DOUBLE COINS (+${s.coinsEarned}) — ${t.doubleCoinsBtn}</button>` : ''}
-            <div class="btn-row">
-              <button id="clear-card-btn" class="btn-secondary">📸 9:16 CARD</button>
-              <button id="clear-share-btn" class="btn-secondary">⚔️ DUEL DOST</button>
-            </div>
-            <div class="btn-row">
-              <button id="replay-level-btn" class="btn-secondary">REPLAY</button>
-              <button id="clear-menu-btn" class="btn-secondary">MAIN MENU</button>
-            </div>
+          <div class="ui-lobby-secondary">
+            ${isFinal ? '' : '<button id="replay-level-btn" class="ui-textbtn" type="button">Replay</button>'}
+            <button id="clear-card-btn" class="ui-textbtn" type="button">Share card</button>
+            <button id="clear-share-btn" class="ui-textbtn" type="button">Challenge a friend</button>
+            <button id="clear-menu-btn" class="ui-textbtn" type="button">Menu</button>
           </div>
         </div>
       </div>
@@ -2468,8 +2472,9 @@ export class UIController {
       this.isLaunching = true;
       try {
         audioEngine.playUiClick();
-        await adManager.maybeShowInterstitial('next_night', s.levelId + 1);
-        this.tryLaunchCampaign(s.levelId + 1, gameKind);
+        const launchId = isFinal ? s.levelId : nextId;
+        await adManager.maybeShowInterstitial('next_night', launchId);
+        this.tryLaunchCampaign(launchId, gameKind);
       } finally {
         this.isLaunching = false;
       }
@@ -2522,7 +2527,7 @@ export class UIController {
         duelUrl
       );
       telemetry.log('share_card', { mode: 'status_9x16', result: res });
-      if (btn) btn.textContent = res === 'downloaded' ? '✅ CARD SAVED!' : '✅ SHARED!';
+      if (btn) btn.textContent = res === 'downloaded' ? 'Card saved' : 'Shared';
     });
 
     this.root.querySelector('#double-coins-btn')?.addEventListener('click', async () => {
@@ -2535,7 +2540,7 @@ export class UIController {
         this.updateTopBar();
         if (btn) {
           btn.disabled = true;
-          btn.textContent = `+${s.coinsEarned} BONUS COINS ADDED!`;
+          btn.textContent = `+${s.coinsEarned} coins added`;
         }
       }
     });
@@ -2634,48 +2639,58 @@ export class UIController {
     const isHunt = s.playStyle === 'hunt3d' || this.activeMode === 'hunt3d';
     const isNearMiss = s.mode === 'campaign' && s.remainingToWin > 0 && s.remainingToWin <= 4;
     const maxBites = s.maxBites ?? storage.getHuntBiteLimit();
+    const isRun = !isHunt && (s.playStyle === 'runner3d' || this.activeMode === 'runner3d');
+    const kind = isHunt ? 'hunt' : isRun ? 'run' : 'sleep';
+    const stepWord = isHunt ? 'Stage' : isRun ? 'Run' : 'Night';
+    const left = s.remainingToWin;
+    const leftWord = `${left} mosquito${left === 1 ? '' : 'es'}`;
+    const bites = s.bitesTaken ?? maxBites;
+    const plain = (label: string) => this.plainLabel(label);
+
+    const kicker = s.mode === 'endless'
+      ? 'Endless run over'
+      : isNearMiss
+        ? `${stepWord} ${s.levelId}: so close, ${leftWord} left`
+        : `${stepWord} ${s.levelId} not cleared`;
+    const title = woke
+      ? 'Grandpa woke up'
+      : timeUp
+        ? 'Time ran out'
+        : outOfAmmo
+          ? plain(t.loseAmmoTitle)
+          : isHunt || isRun
+            ? 'Too many bites'
+            : plain(t.loseBitesTitle);
+    const sub = woke
+      ? 'Missed shots hit the wall and bites make him stir. Wait for a clean shot and let the room go quiet.'
+      : timeUp
+        ? `The clock hit zero with ${leftWord} left. Grab the +12s pickups to buy time.`
+        : outOfAmmo
+          ? `You ran out of bullets with ${leftWord} left. Shoot coins to earn more bullets.`
+          : isHunt || isRun
+            ? `You took ${bites} of ${maxBites} bites. Keep moving, and swing the electric bat when it is charged.`
+            : plain(t.loseBitesSub);
+    const revive = outOfAmmo ? 'Watch ad: +10 bullets' : 'Watch ad: +2 hearts';
 
     this.root.innerHTML = `
-      <div class="screen-backdrop">
-        <div class="card">
-          <div class="game-badge badge-danger">
-            ${woke ? '😳 GRANDPA WOKE UP!' : timeUp ? '⏰ TIME UP!' : outOfAmmo ? t.loseAmmoBadge : isHunt ? `🩸 BITTEN ${s.bitesTaken ?? maxBites}/${maxBites} TIMES!` : isNearMiss ? `SO CLOSE! ONLY ${s.remainingToWin} LEFT` : t.loseBitesBadge}
+      <div class="screen-backdrop ui-scrim">
+        <div class="card ui-sheet ui-result ui-result--lost ui-lobby--${kind}">
+          <p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p>
+          <h2 class="ui-sheet-title">${this.escapeHtml(title)}</h2>
+          <p class="ui-sheet-sub">${this.escapeHtml(sub)}</p>
+          <dl class="ui-facts">
+            <div><dt>Score</dt><dd>${s.score.toLocaleString()}</dd></div>
+            <div><dt>Mosquitoes</dt><dd>${s.kills}</dd></div>
+            <div><dt>Accuracy</dt><dd>${s.accuracy}%</dd></div>
+            ${s.mode === 'campaign' ? `<div><dt>Still needed</dt><dd>${left}</dd></div>` : ''}
+          </dl>
+          <div class="ui-result-actions">
+            <button id="${isNearMiss ? 'instant-retry-btn' : 'retry-btn'}" class="ui-btn ui-btn--${kind} ui-btn--play">Try again</button>
+            ${!s.revivedUsed && adManager.hasRewardedAd() ? `<button id="revive-ad-btn" class="ui-btn ui-btn--ghost" type="button">${revive}</button>` : ''}
           </div>
-          <h2>${woke ? 'Too Much Noise, Chhotu!' : timeUp ? 'Mission Time Ran Out!' : outOfAmmo ? t.loseAmmoTitle : isHunt ? 'Too Many Mosquito Bites!' : t.loseBitesTitle}</h2>
-          <p class="subtitle">
-            ${woke
-        ? `Missed shots thud into the wall and bites make Grandpa stir. Wait for a clean shot and let the room go quiet.`
-        : timeUp
-        ? `Clock hit 0 with <strong>${s.remainingToWin}</strong> target${s.remainingToWin === 1 ? '' : 's'} left! Grab ⏱️ +12s pickups!`
-        : outOfAmmo
-          ? `You used all bullets with <strong>${s.remainingToWin}</strong> left! Aim carefully.`
-          : isHunt
-            ? `You took <strong>${s.bitesTaken ?? maxBites}/${maxBites}</strong> mosquito bites! Dodge &amp; use ⚡ Electric Bat to charge MEGA ZAP!`
-            : isNearMiss
-              ? `You only needed <strong>${s.remainingToWin} more</strong> mosquito${s.remainingToWin > 1 ? 'es' : ''}! Instant retry unlocked!`
-              : t.loseBitesSub
-      }
-          </p>
-          <div class="stats-row">
-            <div class="stat-box"><strong>${s.score.toLocaleString()}</strong><span>Score</span></div>
-            <div class="stat-box"><strong>${s.kills}</strong><span>Blasted</span></div>
-            <div class="stat-box"><strong>${s.accuracy}%</strong><span>Accuracy</span></div>
-          </div>
-          <div class="btn-stack">
-            ${!s.revivedUsed && adManager.hasRewardedAd()
-        ? `<button id="revive-ad-btn" class="btn-reward">${outOfAmmo ? t.reviveAmmoBtn : t.reviveBitesBtn}</button>`
-        : ''
-      }
-            ${isNearMiss
-        ? `<button id="instant-retry-btn" class="btn-primary">⚡ INSTANT 1-TAP RETRY</button>`
-        : ''
-      }
-            <button id="retry-btn" class="${isNearMiss ? 'btn-secondary' : 'btn-primary'}">${t.tryAgainBtn}</button>
-            <div class="btn-row">
-              <button id="gameover-card-btn" class="btn-secondary">📸 FAIL CARD</button>
-              <button id="gameover-share-btn" class="btn-secondary">SHARE</button>
-            </div>
-            <button id="gameover-menu-btn" class="btn-secondary">MENU</button>
+          <div class="ui-lobby-secondary">
+            <button id="gameover-card-btn" class="ui-textbtn" type="button">Share card</button>
+            <button id="gameover-menu-btn" class="ui-textbtn" type="button">Menu</button>
           </div>
         </div>
       </div>
@@ -2751,12 +2766,7 @@ export class UIController {
         duelUrl
       );
       telemetry.log('share_card', { mode: 'fail_9x16', result: res });
-      if (btn) btn.textContent = res === 'downloaded' ? '✅ CARD SAVED!' : '✅ SHARED!';
-    });
-
-    this.root.querySelector('#gameover-share-btn')?.addEventListener('click', () => {
-      audioEngine.playUiClick();
-      nativeBridge.shareScore(s.score, s.kills);
+      if (btn) btn.textContent = res === 'downloaded' ? 'Card saved' : 'Shared';
     });
 
     this.root.querySelector('#gameover-menu-btn')?.addEventListener('click', async () => {

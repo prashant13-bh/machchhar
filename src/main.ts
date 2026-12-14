@@ -100,6 +100,8 @@ async function bootstrap(): Promise<void> {
     }
 
     ui = new UIController(overlay, engine, runner3d, hunt3d);
+    // Screenshot builds only (VITE_SHOT_HOOKS=1); stripped from normal builds.
+    if (import.meta.env.VITE_SHOT_HOOKS) (window as unknown as { __ui: UIController }).__ui = ui;
 
     const stage = document.getElementById('stage-frame');
     if (stage && typeof ResizeObserver !== 'undefined') {

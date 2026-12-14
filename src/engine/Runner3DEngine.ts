@@ -2068,13 +2068,13 @@ export class Runner3DEngine {
   private emitHud(chaserDanger = false): void {
     const t = getStrings(storage.getLang());
     const hint = this.bossBug
-      ? '👑 BOSS AHEAD — SHOOT & BAT SONIC RINGS!'
+      ? 'Boss ahead: shoot it, then swing the bat'
       : this.mode === 'campaign' && this.bulletsRemaining <= 0
-        ? '🔫 0 BULLETS — USE ⚡ BAT OR GRAB ORBS!'
+        ? 'Out of bullets: use the bat or grab orbs'
         : this.shockwaveCharge >= 100
-          ? '💥 SHOCKWAVE 100% — HIT ⚡ BAT!'
+          ? 'Bat fully charged: swing it now'
           : this.batInRange
-            ? '⚡ CLOSE SWARM — HIT BAT FOR 2X CHARGE!'
+            ? 'Swarm close: swing the bat for double charge'
             : '';
     this.callbacks.onHudUpdate({
       mode: this.mode,

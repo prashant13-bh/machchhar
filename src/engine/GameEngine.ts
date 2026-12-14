@@ -2120,12 +2120,12 @@ export class GameEngine {
   }
 
   private getMechanicHint(): string {
-    if (this.props.alarmRingingMs > 0) return '⏰ CLOCK RINGING — SHOOT IT NOW!';
-    if (this.props.alarmFrenzyMs > 0) return '🚨 FRENZY SPEED 1.45x!';
-    if (this.props.fanTurboMs > 0) return '🌀 TURBO FAN UPDRAFT ACTIVE!';
-    if (this.props.windX > 0) return '💨 MONSOON WIND → · Lead shots!';
-    if (this.props.windX < 0) return '💨 MONSOON WIND ← · Lead shots!';
-    if (this.props.emergencyLightMs > 0) return '💡 EMERGENCY LIGHT ON!';
+    if (this.props.alarmRingingMs > 0) return 'The alarm clock is ringing: shoot it';
+    if (this.props.alarmFrenzyMs > 0) return 'Frenzy: mosquitoes are faster';
+    if (this.props.fanTurboMs > 0) return 'Turbo fan: mosquitoes are blown upward';
+    if (this.props.windX > 0) return 'Wind blowing right: aim ahead of them';
+    if (this.props.windX < 0) return 'Wind blowing left: aim ahead of them';
+    if (this.props.emergencyLightMs > 0) return 'Emergency light on';
     const t = getStrings(storage.getLang());
     return t.nightTwists[this.level.id] ?? this.level.twistLabel;
   }

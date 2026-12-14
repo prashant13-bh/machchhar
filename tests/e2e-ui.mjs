@@ -470,7 +470,7 @@ async function main() {
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hunt-minimap'))`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hud-aim-btn').classList.contains('hidden')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hud-timer').classList.contains('hidden')`), true);
-    assert.match(await evalJs(cdp, `document.getElementById('hud-hearts').textContent`), /🩸 0\/3/);
+    assert.match(await evalJs(cdp, `document.getElementById('hud-hearts').textContent`), /Bites 0\/3/);
     await evalJs(cdp, `document.getElementById('hud-aim-btn').click()`);
     await sleep(60);
     assert.equal(await evalJs(cdp, `document.getElementById('hud-aim-btn').classList.contains('is-active')`), true);
