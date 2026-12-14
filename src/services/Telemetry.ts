@@ -7,7 +7,11 @@ export type TelemetryEventName =
   | 'challenge_accepted'
   | 'challenge_won'
   | 'daily_raid_clear'
-  | 'city_selected';
+  | 'city_selected'
+  | 'hud_layout_saved'
+  | 'first_open'
+  | 'tutorial_step'
+  | 'first_win';
 
 export interface TelemetryEvent {
   name: TelemetryEventName;

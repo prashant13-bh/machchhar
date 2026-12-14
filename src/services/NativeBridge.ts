@@ -7,6 +7,7 @@ interface MachchharAndroidInterface {
   openNativeGuide?: () => void;
   openNativeSettings?: () => void;
   shareScore?: (score: number, kills: number) => void;
+  setOrientationMode?: (mode: string) => void;
   exitApp?: () => void;
   isHapticsEnabled?: () => boolean;
 }
@@ -19,6 +20,21 @@ declare global {
 
 class NativeBridgeService {
   readonly isNative = Capacitor.isNativePlatform();
+  private orientationMode: 'portrait' | 'landscape' = 'landscape';
+
+  getOrientationMode(): 'portrait' | 'landscape' {
+    return this.orientationMode;
+  }
+
+  setOrientationMode(mode: 'portrait' | 'landscape'): void {
+    if (this.orientationMode === mode) return;
+    this.orientationMode = mode;
+    try {
+      window.MachchharAndroid?.setOrientationMode?.(mode);
+    } catch {
+      // Ignore bridge errors on web
+    }
+  }
 
   hasAndroidBridge(): boolean {
     return typeof window !== 'undefined' && Boolean(window.MachchharAndroid);

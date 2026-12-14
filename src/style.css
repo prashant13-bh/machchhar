@@ -2526,3 +2526,370 @@ body.mode-3d .hud-center-info {
     align-items: flex-start;
   }
 }
+
+/* ============================================================
+   Combat HUD v2 — free-placed circular controls (3D modes)
+   Positions come from storage.getHudLayout() via inline style.
+   ============================================================ */
+.hud-pubg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.pubg-ctrl-pos {
+  position: absolute;
+  bottom: auto;
+  right: auto;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pubg-btn {
+  --btn-size: 58px;
+  --btn-accent: #38bdf8;
+  width: var(--btn-size);
+  height: var(--btn-size);
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--btn-accent) 70%, #ffffff);
+  background:
+    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--btn-accent) 38%, transparent) 0%, transparent 70%),
+    rgba(8, 12, 24, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.25), 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: filter 0.08s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.pubg-btn svg {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+
+.pubg-btn-lbl {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+}
+
+.pubg-btn:active {
+  filter: brightness(1.35);
+}
+
+.pubg-btn:disabled {
+  filter: grayscale(0.9) brightness(0.7);
+  cursor: not-allowed;
+}
+
+.pubg-shoot {
+  --btn-size: 76px;
+  --btn-accent: #f43f5e;
+}
+
+.pubg-bat {
+  --btn-accent: #22d3ee;
+}
+
+.pubg-jump {
+  --btn-accent: #34d399;
+}
+
+.pubg-aim {
+  --btn-accent: #94a3b8;
+}
+
+.pubg-reload {
+  --btn-size: 46px;
+  --btn-accent: #fbbf24;
+}
+
+.pubg-aim.is-active {
+  --btn-accent: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45), 0 0 18px rgba(251, 191, 36, 0.6);
+}
+
+.pubg-reload.is-active svg {
+  animation: hudSpin 0.8s linear infinite;
+}
+
+.pubg-bat.is-bat-hot {
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.5), 0 0 20px rgba(34, 211, 238, 0.75);
+}
+
+.pubg-bat.is-ready {
+  --btn-accent: #fbbf24;
+  animation: hudPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes hudSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hudPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.4), 0 0 12px rgba(251, 191, 36, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(251, 191, 36, 0.25), 0 0 26px rgba(251, 191, 36, 0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pubg-reload.is-active svg,
+  .pubg-bat.is-ready {
+    animation: none;
+  }
+}
+
+@media (max-height: 420px) {
+  .pubg-btn {
+    --btn-size: 52px;
+  }
+  .pubg-shoot {
+    --btn-size: 66px;
+  }
+  .pubg-reload {
+    --btn-size: 42px;
+  }
+}
+
+/* ---------- HUD layout editor ---------- */
+.hud-edit-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(30, 41, 59, 0.55), rgba(2, 6, 23, 0.92)),
+    #020617;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.hud-edit-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 5% 5%;
+  pointer-events: none;
+}
+
+.hud-edit-ctrl {
+  cursor: grab;
+}
+
+.hud-edit-ctrl.is-selected {
+  outline: 2px dashed #fde047;
+  outline-offset: 5px;
+}
+
+.hud-edit-ctrl.hunt-joy-pad {
+  border-radius: 999px;
+}
+
+.hud-edit-panel {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  z-index: 2;
+}
+
+.hud-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-edit-title {
+  font-size: 13px;
+}
+
+.hud-edit-selected {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.hud-edit-chip {
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-weight: 800;
+  font-size: 12px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  min-height: 34px;
+}
+
+.hud-edit-chip.is-primary {
+  background: #16a34a;
+  border-color: #4ade80;
+}
+
+.hud-edit-chip:focus-visible {
+  outline: 2px solid #fde047;
+  outline-offset: 2px;
+}
+
+.hud-edit-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.hud-edit-slider input {
+  width: 120px;
+  accent-color: #fde047;
+}
+
+/* Free-placed controls can sit anywhere along the bottom edge, so in 3D modes the
+   mechanic / location pill lives at top-center under the objective banner instead. */
+body.mode-3d .hud-center-info.hud-center-info {
+  top: calc(108px + env(safe-area-inset-top));
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: min(480px, calc(100vw - 240px));
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ---------- 2D: Grandpa sleep (noise) meter ---------- */
+.hud-noise {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 128px;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.hud-noise-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.hud-noise-track {
+  position: relative;
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.3);
+  overflow: hidden;
+}
+
+.hud-noise-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #34d399, #a3e635);
+  transition: width 0.15s linear;
+}
+
+.hud-noise.is-warn .hud-noise-fill {
+  background: linear-gradient(90deg, #fbbf24, #f97316);
+}
+
+.hud-noise.is-danger {
+  border-color: #fb7185;
+  animation: noisePulse 0.6s ease-in-out infinite;
+}
+
+.hud-noise.is-danger .hud-noise-fill {
+  background: linear-gradient(90deg, #f97316, #e11d48);
+}
+
+@keyframes noisePulse {
+  50% {
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-noise.is-danger {
+    animation: none;
+  }
+}
+
+/* ---------- First-run splash (growth move 1) ---------- */
+.first-run {
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.25) 0%, rgba(2, 6, 23, 0.78) 70%);
+}
+
+.first-run-card {
+  text-align: center;
+  max-width: 360px;
+}
+
+.first-run-title {
+  font-size: clamp(26px, 7.5vw, 34px);
+  line-height: 1.1;
+  margin: 6px 0 4px;
+}
+
+.first-run-points {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 16px;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.first-run-play {
+  width: 100%;
+  font-size: 18px;
+  padding: 14px 18px;
+  animation: firstRunNudge 1.8s ease-in-out infinite;
+}
+
+@keyframes firstRunNudge {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-run-play {
+    animation: none;
+  }
+}

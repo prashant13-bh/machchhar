@@ -85,6 +85,7 @@ import { RUNNER_CHARACTERS } from '../src/config/profile';
 import { MAX_STAMINA, STAMINA_REGEN_MS, StorageService, storage } from '../src/services/Storage';
 import * as THREE from 'three';
 import { GameEngine } from '../src/engine/GameEngine';
+import { LAYOUT } from '../src/engine/Entities';
 import { Hunt3DEngine } from '../src/engine/Hunt3DEngine';
 import { Runner3DEngine } from '../src/engine/Runner3DEngine';
 import { RunnerHeroRig } from '../src/engine/RunnerHeroRig';
@@ -128,14 +129,14 @@ function createMockCanvas() {
   };
 
   return {
-    width: 480,
-    height: 800,
-    clientWidth: 480,
-    clientHeight: 800,
-    parentElement: { clientWidth: 480, clientHeight: 800 },
+    width: 960,
+    height: 540,
+    clientWidth: 960,
+    clientHeight: 540,
+    parentElement: { clientWidth: 960, clientHeight: 540 },
     getContext: () => ctx,
     addEventListener: () => { },
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 800 }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
   } as unknown as HTMLCanvasElement;
 }
 
@@ -473,8 +474,8 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
     {
       id: 202,
       kind: 'guard',
-      x: 260,
-      y: 220,
+      x: 200,
+      y: 110,
       vx: 0,
       vy: 0,
       radius: 19,
@@ -497,7 +498,7 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   ];
   internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 220 });
   assert.equal(internal.mosquitoes[0].hp, 6, 'Boss shielded while guard lives');
-  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 260, clientY: 220 });
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 110 });
   assert.equal(
     internal.mosquitoes.some((m) => m.kind === 'guard'),
     false,
@@ -541,17 +542,17 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   // 3. Night 6 Chhipkali helper + interactive Fan & Alarm Clock props
   engine.startCampaignLevel(6);
   assert.equal(internal.gecko.active, true);
-  // Tapping Ceiling Fan (240, 26) triggers 5s turbo gust
-  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 240, clientY: 26 });
+  // Tapping Ceiling Fan (LAYOUT.fan) triggers 5s turbo gust
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: LAYOUT.fan.x, clientY: LAYOUT.fan.y });
   assert.equal(internal.props.fanTurboMs, 5000);
 
-  // Tapping Alarm Clock (392, 496) stuns mosquitoes
+  // Tapping Alarm Clock (LAYOUT.clock) stuns mosquitoes
   internal.mosquitoes = [
     {
       id: 401,
       kind: 'normal',
-      x: 120,
-      y: 200,
+      x: 600,
+      y: 120,
       vx: 0,
       vy: 0,
       radius: 17,
@@ -570,7 +571,7 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
       targetY: 562,
     },
   ];
-  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 392, clientY: 496 });
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: LAYOUT.clock.x, clientY: LAYOUT.clock.y });
   assert.equal(internal.mosquitoes[0].state, 'stunned');
 
   // Accidentally shooting Chhipkali scares her instead of game crash
@@ -583,7 +584,7 @@ test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interact
   internal.gecko.scaredTimerMs = 0;
   internal.gecko.snackCooldownMs = 0;
   internal.mosquitoes[0].x = internal.gecko.x + 12;
-  internal.mosquitoes[0].y = 265;
+  internal.mosquitoes[0].y = internal.gecko.y;
   internal.mosquitoes[0].state = 'flying';
   internal.updateGameplay(16, 0.016);
   assert.equal(internal.mosquitoes.length, 0);
@@ -639,8 +640,8 @@ test('GameEngine: strict aim-only hit detection, side miss, and finite level bul
     },
   ];
 
-  // Shooting 38px to the side of (200, 260) MUST MISS (do NOT hit side)
-  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 238, clientY: 260 });
+  // Shooting 38px off the line of fire from (200, 260) MUST MISS (do NOT hit side)
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 222 });
   assert.equal(internal.mosquitoes.length, 1, 'Side shot must miss cleanly');
   assert.equal(lastHud?.bulletsRemaining, 13);
 
@@ -649,13 +650,93 @@ test('GameEngine: strict aim-only hit detection, side miss, and finite level bul
   assert.equal(internal.mosquitoes.length, 0, 'Direct aimed shot kills target');
   assert.equal(lastHud?.bulletsRemaining, 12);
 
-  // Depleting all Par Shots auto-reloads seamlessly instead of frustrating instant Out-of-Bullets Game Over
+  // Emptying the rifle does not end the night instantly (noise reset so only ammo is tested)
+  const quiet = engine as unknown as { noise: number };
   for (let i = 0; i < 12; i++) {
     internal.reloadMs = 0;
+    quiet.noise = 0;
     internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
   }
   assert.equal(engine.getPhase(), 'playing');
   assert.equal(lastSummary, undefined);
+  assert.equal(lastHud?.bulletsRemaining, 0);
+
+  // With 0 bullets, further shots are blocked (bullets are truly limited)
+  internal.reloadMs = 0;
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
+  assert.equal(lastHud?.bulletsRemaining, 0);
+
+  engine.destroy();
+});
+
+test('GameEngine silent sniper: noise wakes Grandpa, coins refund bullets, empty rifle can grab coins', () => {
+  memStorage.clear();
+  let lastSummary: Record<string, unknown> | undefined;
+  let lastHud: { bulletsRemaining: number; noisePct?: number } | undefined;
+  const engine = new GameEngine(createMockCanvas(), {
+    onPhaseChange: (_p, summary) => {
+      if (summary) lastSummary = summary as unknown as Record<string, unknown>;
+    },
+    onHudUpdate: (hud) => {
+      lastHud = { bulletsRemaining: hud.bulletsRemaining, noisePct: hud.noisePct };
+    },
+  });
+  type Internal = {
+    noise: number;
+    reloadMs: number;
+    bulletsRemaining: number;
+    coins: Array<Record<string, unknown>>;
+    handlePointerDown: (e: unknown) => void;
+    updateGameplay: (dtMs: number, dtSec: number) => void;
+  };
+  const internal = engine as unknown as Internal;
+  const coin = (x: number, y: number) => ({
+    id: 77, kind: 'silver', x, y, vx: 0, vy: 0, bobPhase: 0, radius: 15, lifeMs: 6000, maxLifeMs: 6000,
+  });
+
+  // 1. A miss makes noise; the room calms down when quiet
+  engine.startCampaignLevel(1);
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
+  assert.ok((lastHud?.noisePct ?? 0) >= 8, 'missed shot thuds and adds noise');
+  const before = internal.noise;
+  internal.updateGameplay(1000, 1);
+  internal.updateGameplay(1000, 1);
+  assert.ok(internal.noise < before, 'noise decays when Chhotu stays quiet');
+
+  // 2. Spamming misses wakes Grandpa -> game over 'woke'
+  for (let i = 0; i < 13 && engine.getPhase() === 'playing'; i++) {
+    (engine as unknown as { mosquitoes: unknown[] }).mosquitoes = [];
+    internal.coins = [];
+    internal.reloadMs = 0;
+    internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 40, clientY: 120 });
+  }
+  assert.equal(engine.getPhase(), 'game_over');
+  assert.equal(lastSummary?.loseReason, 'woke');
+
+  // 3. Shooting a coin on the aim ray refunds +2 bullets
+  engine.startCampaignLevel(1);
+  const start = internal.bulletsRemaining;
+  internal.coins = [coin(200, 260)];
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 200, clientY: 260 });
+  assert.equal(internal.coins.length, 0, 'coin collected');
+  assert.equal(internal.bulletsRemaining, start - 1 + 2);
+
+  // 4. Empty rifle: tapping directly on a coin grabs it
+  internal.bulletsRemaining = 0;
+  internal.coins = [coin(120, 200)];
+  internal.handlePointerDown({ pointerType: 'mouse', button: 0, clientX: 125, clientY: 204 });
+  assert.equal(internal.bulletsRemaining, 2, 'grabbed coin gives bullets with an empty rifle');
+
+  // 5. Empty rifle and nothing grabbed for 9s -> out of ammo
+  internal.bulletsRemaining = 0;
+  internal.coins = [];
+  for (let i = 0; i < 10 && engine.getPhase() === 'playing'; i++) {
+    internal.noise = 0;
+    (engine as unknown as { mosquitoes: unknown[] }).mosquitoes = [];
+    internal.updateGameplay(1000, 1);
+  }
+  assert.equal(engine.getPhase(), 'game_over');
+  assert.equal(lastSummary?.loseReason, 'ammo');
 
   engine.destroy();
 });
@@ -835,6 +916,7 @@ test('AD_CONFIG: active Android production AdMob IDs and Web AdSense client are 
   const ids = getActiveAndroidAdIds();
   assert.equal(ids.banner, 'ca-app-pub-4294909088049855/8799827935');
   assert.equal(ids.bannerSecondary, 'ca-app-pub-4294909088049855/1181284258');
+  assert.equal(ids.bannerFallback, 'ca-app-pub-4294909088049855/7667641872');
   assert.equal(ids.interstitial, 'ca-app-pub-4294909088049855/8868202580');
   assert.equal(ids.nativeAdvanced, 'ca-app-pub-4294909088049855/7962315022');
   assert.equal(AD_CONFIG.web.adsenseClientId, 'ca-pub-4294909088049855');
@@ -848,8 +930,11 @@ test('Phase 1 Growth & Comedy: Mohalla leaderboard, Daily Raid reward, Belan ski
 
   s.recordLevelWin(1, 3000, 3, 8, 92, 'S+');
   const board = s.getMohallaLeaderboard();
-  const mysuru = board.find((c) => c.name === 'Mysuru');
-  assert.ok(mysuru && mysuru.isUserCity && mysuru.totalPoints > 35800);
+  const mysuru = board.find((c) => c.isUserCity);
+  // Honest board: your row shows only points you earned; other cities are labelled targets, not players.
+  assert.ok(mysuru && mysuru.name === 'Mysuru' && mysuru.totalPoints === s.getData().cityPoints && mysuru.totalPoints > 0);
+  assert.ok(board.filter((c) => !c.isUserCity).every((c) => c.isTarget));
+  assert.equal(board.filter((c) => c.isTarget).length, board.length - 1, 'every other row is a target');
 
   assert.equal(s.isDailyRaidAvailable(), true);
   const raid1 = s.claimDailyRaidReward();

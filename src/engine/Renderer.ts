@@ -1,9 +1,13 @@
 import { getNightTheme, POWER_UP_META, type LevelMechanic, type NightThemeConfig } from '../config/levels';
 import { getBlasterSkin } from '../config/profile';
+import { Ease } from '../core/Tween';
 import {
+  LAYOUT,
+  RIFLE_MUZZLE_DIST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type BulletTracer,
+  type CoinTarget,
   type FloatingPowerUp,
   type FloatingText,
   type GeckoHelper,
@@ -25,6 +29,9 @@ export interface RenderContextState {
   sleeper: SleeperState;
   mosquitoes: Mosquito[];
   powerUps: FloatingPowerUp[];
+  coins?: CoinTarget[];
+  /** Grandpa wake meter 0..1 */
+  noisePct?: number;
   impacts: ImpactEffect[];
   tracers: BulletTracer[];
   casings: ShellCasing[];
@@ -41,6 +48,10 @@ export interface RenderContextState {
   dangerLevel: number;
   screenFlashMs: number;
   screenFlashColor: string;
+  /** Camera2D shake offset (world units / radians). */
+  camera?: { x: number; y: number; angle: number };
+  /** First-run coach hint ('' = hidden). */
+  coachText?: string;
 }
 
 export class CartoonRenderer {
@@ -83,9 +94,10 @@ export class CartoonRenderer {
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
-    if (state.sleeper.shakeTimerMs > 0) {
-      const mag = (state.sleeper.shakeTimerMs / 320) * 7;
-      ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
+    if (state.camera && (state.camera.x !== 0 || state.camera.y !== 0 || state.camera.angle !== 0)) {
+      ctx.translate(WORLD_WIDTH / 2 + state.camera.x, WORLD_HEIGHT / 2 + state.camera.y);
+      ctx.rotate(state.camera.angle);
+      ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
     }
 
     this.drawBedroom(ctx, state.timeSec, state.coilActive, theme, state.props, state.mechanic);
@@ -94,10 +106,15 @@ export class CartoonRenderer {
       this.drawGecko(ctx, state.gecko, state.timeSec);
     }
     this.drawDottedAimLine(ctx, state.sleeper, state.timeSec, state.racketActive);
-    this.drawBedAndSleeper(ctx, state.sleeper, state.timeSec, theme, state.reloadProgress ?? 0);
+    ctx.save();
+    ctx.translate(LAYOUT.bed.dx, LAYOUT.bed.dy);
+    this.drawBedAndSleeper(ctx, state.sleeper, state.timeSec, theme);
+    ctx.restore();
+    this.drawGrandsonSniper(ctx, state.sleeper, state.timeSec, state.reloadProgress ?? 0);
     this.drawZzzBubbles(ctx, state.zzzs);
     this.drawSoundWaves(ctx, state.soundWaves ?? []);
     this.drawPowerUps(ctx, state.powerUps, state.timeSec);
+    this.drawCoins(ctx, state.coins ?? [], state.timeSec);
 
     for (const m of state.mosquitoes) {
       this.drawMosquito(ctx, m, state.timeSec, Boolean(state.bossShielded));
@@ -113,6 +130,7 @@ export class CartoonRenderer {
     this.drawImpactEffects(ctx, state.impacts);
     this.drawSpeechBubble(ctx, state.sleeper);
     this.drawFloatingTexts(ctx, state.texts);
+    if (state.coachText) this.drawCoachHint(ctx, state.coachText, state.timeSec);
 
     if (state.feverActive && !state.racketActive) {
       this.drawFeverAura(ctx, state.timeSec);
@@ -155,20 +173,25 @@ export class CartoonRenderer {
     wallGrad.addColorStop(0, theme.wallTop);
     wallGrad.addColorStop(0.68, theme.wallMid);
     wallGrad.addColorStop(1, theme.wallBottom);
+    // Walls and floor bleed past the world edges so wide phones never show empty side bands.
+    const bleed = 600;
+    const floorY = LAYOUT.floorY;
     ctx.fillStyle = wallGrad;
-    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    ctx.fillRect(-bleed, 0, WORLD_WIDTH + bleed * 2, WORLD_HEIGHT);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
-    for (let x = 20; x < WORLD_WIDTH; x += 44) {
-      ctx.fillRect(x, 0, 14, 590);
+    for (let x = 20 - bleed; x < WORLD_WIDTH + bleed; x += 44) {
+      ctx.fillRect(x, 0, 14, floorY);
     }
 
     ctx.fillStyle = '#1d162b';
-    ctx.fillRect(0, 590, WORLD_WIDTH, WORLD_HEIGHT - 590);
+    ctx.fillRect(-bleed, floorY, WORLD_WIDTH + bleed * 2, WORLD_HEIGHT - floorY + bleed);
     ctx.fillStyle = '#33294a';
-    ctx.fillRect(0, 582, WORLD_WIDTH, 12);
+    ctx.fillRect(-bleed, floorY - 8, WORLD_WIDTH + bleed * 2, 12);
 
-    // Moonlit window
+    // Moonlit window (portrait-authored, placed via LAYOUT.window)
+    ctx.save();
+    ctx.translate(LAYOUT.window.dx, LAYOUT.window.dy);
     const wx = 34;
     const wy = 62;
     const ww = 136;
@@ -233,8 +256,8 @@ export class CartoonRenderer {
     ctx.beginPath();
     ctx.moveTo(wx + 6, wy + wh);
     ctx.lineTo(wx + ww - 6, wy + wh);
-    ctx.lineTo(wx + ww + 125, 620);
-    ctx.lineTo(wx - 10, 620);
+    ctx.lineTo(wx + ww + 125, floorY + 30 - LAYOUT.window.dy);
+    ctx.lineTo(wx - 10, floorY + 30 - LAYOUT.window.dy);
     ctx.closePath();
     ctx.fill();
 
@@ -268,7 +291,11 @@ export class CartoonRenderer {
     ctx.closePath();
     ctx.fill();
 
+    ctx.restore();
+
     // Wall picture frame
+    ctx.save();
+    ctx.translate(LAYOUT.frame.dx, LAYOUT.frame.dy);
     ctx.fillStyle = '#2d375e';
     this.roundRect(ctx, 310, 88, 118, 86, 8);
     ctx.fill();
@@ -291,7 +318,11 @@ export class CartoonRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Nightstand + lamp + clock
+    ctx.restore();
+
+    // Nightstand + lamp + clock (part of the bed group)
+    ctx.save();
+    ctx.translate(LAYOUT.bed.dx, LAYOUT.bed.dy);
     ctx.fillStyle = '#4f352f';
     this.roundRect(ctx, 376, 515, 86, 118, 8);
     ctx.fill();
@@ -353,6 +384,7 @@ export class CartoonRenderer {
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + 5, cy + 2);
     ctx.stroke();
+    ctx.restore();
 
     // Night 4 Monsoon crosswind streaks
     if (props?.windX) {
@@ -362,7 +394,7 @@ export class CartoonRenderer {
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       for (let i = 0; i < 8; i++) {
-        const y = 110 + i * 52;
+        const y = 60 + i * 36;
         const offset = ((timeSec * 340 * dir + i * 95) % (WORLD_WIDTH + 100) + (WORLD_WIDTH + 100)) % (WORLD_WIDTH + 100) - 50;
         ctx.beginPath();
         ctx.moveTo(offset, y);
@@ -376,7 +408,7 @@ export class CartoonRenderer {
     const fanAngle = props?.fanAngle ?? timeSec * 2.2;
     const fanTurbo = (props?.fanTurboMs ?? 0) > 0;
     ctx.save();
-    ctx.translate(240, 26);
+    ctx.translate(LAYOUT.fan.x, LAYOUT.fan.y);
     ctx.fillStyle = '#334155';
     ctx.fillRect(-3, -26, 6, 24);
     if (fanTurbo) {
@@ -403,12 +435,12 @@ export class CartoonRenderer {
       ctx.save();
       const colors = ['rgba(244, 114, 182, 0.13)', 'rgba(56, 189, 248, 0.13)', 'rgba(250, 204, 21, 0.11)'];
       for (let i = 0; i < 3; i++) {
-        const sx = 240 + Math.sin(timeSec * 2.1 + i * 2.1) * 165;
+        const sx = LAYOUT.fan.x + Math.sin(timeSec * 2.1 + i * 2.1) * 360;
         ctx.fillStyle = colors[i];
         ctx.beginPath();
-        ctx.moveTo(240, 26);
-        ctx.lineTo(sx - 65, 590);
-        ctx.lineTo(sx + 65, 590);
+        ctx.moveTo(LAYOUT.fan.x, LAYOUT.fan.y);
+        ctx.lineTo(sx - 65, floorY);
+        ctx.lineTo(sx + 65, floorY);
         ctx.closePath();
         ctx.fill();
       }
@@ -418,7 +450,7 @@ export class CartoonRenderer {
     if (coilActive) {
       const mistAlpha = 0.14 + 0.05 * Math.sin(timeSec * 4);
       ctx.fillStyle = `rgba(167, 139, 250, ${mistAlpha.toFixed(2)})`;
-      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      ctx.fillRect(-bleed, 0, WORLD_WIDTH + bleed * 2, WORLD_HEIGHT);
     }
   }
 
@@ -434,7 +466,7 @@ export class CartoonRenderer {
   ): void {
     if (!sleeper.isAiming) return;
 
-    const muzzleDist = 52;
+    const muzzleDist = RIFLE_MUZZLE_DIST;
     const startX = sleeper.gunPivotX + Math.cos(sleeper.gunAngle) * muzzleDist;
     const startY = sleeper.gunPivotY + Math.sin(sleeper.gunAngle) * muzzleDist;
 
@@ -495,9 +527,11 @@ export class CartoonRenderer {
     ctx: CanvasRenderingContext2D,
     sleeper: SleeperState,
     timeSec: number,
-    theme: NightThemeConfig,
-    reloadProgress: number
+    theme: NightThemeConfig
   ): void {
+    // Drawn inside translate(LAYOUT.bed): Grandpa's absolute anchor -> group-local.
+    const localX = sleeper.targetX - LAYOUT.bed.dx;
+    const localY = sleeper.targetY - LAYOUT.bed.dy;
     const bedX = 48;
     const bedY = 536;
     const bedW = 326;
@@ -524,7 +558,7 @@ export class CartoonRenderer {
 
     // Pillow
     ctx.save();
-    ctx.translate(sleeper.targetX, sleeper.targetY + 8);
+    ctx.translate(localX, localY + 8);
     ctx.fillStyle = '#f8f9fa';
     this.roundRect(ctx, -78, -36, 156, 72, 26);
     ctx.fill();
@@ -534,8 +568,8 @@ export class CartoonRenderer {
     ctx.restore();
 
     // Expressive Original Bearded Sleepy Uncle
-    const hx = sleeper.targetX;
-    const hy = sleeper.targetY + breath * 0.4;
+    const hx = localX;
+    const hy = localY + breath * 0.4;
     ctx.save();
     ctx.translate(hx, hy);
 
@@ -718,23 +752,6 @@ export class CartoonRenderer {
     this.roundRect(ctx, bedX + 4, blanketY, bedW - 8, 104 + breath * 0.8, 22);
     ctx.fill();
 
-    if (reloadProgress > 0 && reloadProgress < 1) {
-      ctx.save();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(
-        sleeper.gunPivotX,
-        sleeper.gunPivotY - 26,
-        15,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * reloadProgress
-      );
-      ctx.stroke();
-      ctx.restore();
-    }
-
     ctx.fillStyle = '#90e0ef';
     this.roundRect(ctx, bedX + 4, blanketY, bedW - 8, 18, 12);
     ctx.fill();
@@ -753,73 +770,278 @@ export class CartoonRenderer {
     ctx.fillRect(bedX + 18, bedY + 168, 20, 24);
     ctx.fillRect(bedX + bedW - 38, bedY + 168, 20, 24);
 
-    // Uncle's Arm & Cartoon Pistol sticking out from under the blanket!
-    this.drawUncleGun(ctx, sleeper);
   }
 
-  private drawUncleGun(ctx: CanvasRenderingContext2D, sleeper: SleeperState): void {
-    const recoilOffset = sleeper.recoilTimerMs > 0 ? -(sleeper.recoilTimerMs / 130) * 10 : 0;
+  /**
+   * Chhotu, the grandson, stands at the bedside (in front of the nightstand) with a
+   * suppressed sniper rifle. Body is static; arms + rifle rotate around the shoulder pivot.
+   */
+  private drawGrandsonSniper(
+    ctx: CanvasRenderingContext2D,
+    sleeper: SleeperState,
+    timeSec: number,
+    reloadProgress = 0
+  ): void {
+    const px = sleeper.gunPivotX;
+    const py = sleeper.gunPivotY;
+    const idle = Math.sin(timeSec * 2.4) * 1.2;
+    const ink = '#1e1b2e';
 
     ctx.save();
-    ctx.translate(sleeper.gunPivotX, sleeper.gunPivotY);
+    ctx.lineJoin = 'round';
+
+    // Floor shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(px + 12, py + 106, 38, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legs + chappals
+    ctx.fillStyle = '#e0a57a';
+    this.roundRect(ctx, px - 2, py + 60, 11, 40, 5);
+    ctx.fill();
+    this.roundRect(ctx, px + 16, py + 60, 11, 40, 5);
+    ctx.fill();
+    ctx.fillStyle = '#3b2a20';
+    this.roundRect(ctx, px - 6, py + 97, 19, 7, 3);
+    ctx.fill();
+    this.roundRect(ctx, px + 12, py + 97, 19, 7, 3);
+    ctx.fill();
+
+    // Khaki shorts
+    ctx.fillStyle = '#a16207';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, px - 6, py + 42 + idle * 0.3, 38, 26, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Striped night T-shirt
+    const shirtTop = py - 4 + idle;
+    ctx.fillStyle = '#f97316';
+    this.roundRect(ctx, px - 10, shirtTop, 46, 52, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    this.roundRect(ctx, px - 10, shirtTop, 46, 52, 14);
+    ctx.clip();
+    ctx.fillStyle = '#fbbf24';
+    for (let i = 0; i < 4; i++) {
+      ctx.fillRect(px - 10, shirtTop + 10 + i * 12, 46, 5);
+    }
+    ctx.restore();
+
+    // ---- Arms + rifle (rotating group) ----
+    const recoil = sleeper.recoilTimerMs > 0 ? -(sleeper.recoilTimerMs / 130) * 6 : 0;
+    ctx.save();
+    ctx.translate(px, py + idle);
     ctx.rotate(sleeper.gunAngle);
-    ctx.translate(recoilOffset, 0);
+    ctx.translate(recoil, 0);
+    if (Math.cos(sleeper.gunAngle) < 0) ctx.scale(1, -1);
 
-    // Flip gun vertically if aiming leftward so it stays upright
-    const pointingLeft = Math.cos(sleeper.gunAngle) < 0;
-    if (pointingLeft) {
-      ctx.scale(1, -1);
-    }
-
-    // Pajama sleeve + cartoon hand
-    ctx.fillStyle = '#3b82f6';
-    this.roundRect(ctx, -18, -10, 26, 20, 8);
-    ctx.fill();
-
-    ctx.fillStyle = '#f5c29b';
+    // Back arm (to trigger)
+    ctx.strokeStyle = '#e0a57a';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.arc(10, 2, 10, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-4, 6);
+    ctx.lineTo(10, 8);
+    ctx.stroke();
 
-    // Gun Grip
-    ctx.fillStyle = '#78350f';
-    this.roundRect(ctx, 4, 2, 14, 22, 4);
+    // Wooden stock
+    ctx.fillStyle = '#7c4a24';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-16, -3);
+    ctx.lineTo(8, -5);
+    ctx.lineTo(8, 6);
+    ctx.lineTo(-14, 10);
+    ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
-    // Gun Barrel / Body (Chunky comical silver/gold pistol)
+    // Receiver
     ctx.fillStyle = '#334155';
-    this.roundRect(ctx, 6, -12, 42, 16, 4);
+    this.roundRect(ctx, 6, -6, 30, 11, 3);
     ctx.fill();
-    ctx.fillStyle = '#94a3b8';
-    this.roundRect(ctx, 8, -10, 36, 7, 3);
+    ctx.stroke();
+    // Grip + trigger guard
+    ctx.fillStyle = '#7c4a24';
+    this.roundRect(ctx, 12, 3, 7, 11, 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Glowing laser sight dot on barrel tip
-    ctx.fillStyle = '#ff4d6d';
-    ctx.beginPath();
-    ctx.arc(46, -4, 3.2, 0, Math.PI * 2);
+    // Long barrel
+    ctx.fillStyle = '#475569';
+    this.roundRect(ctx, 34, -3.5, 26, 6, 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Muzzle flash starburst on fire!
-    if (sleeper.muzzleFlashMs > 0) {
-      const fScale = sleeper.muzzleFlashMs / 100;
-      ctx.save();
-      ctx.translate(52, -5);
-      ctx.scale(fScale + 0.4, fScale + 0.4);
-      ctx.fillStyle = '#fde047';
+    // Suppressor (fat matte cylinder = quiet shots)
+    ctx.fillStyle = '#111827';
+    this.roundRect(ctx, 56, -6, RIFLE_MUZZLE_DIST - 56, 11, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 1;
+    for (let x = 60; x < RIFLE_MUZZLE_DIST - 2; x += 4) {
       ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        const r = i % 2 === 0 ? 18 : 7;
-        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      ctx.moveTo(x, -4);
+      ctx.lineTo(x, 3);
+      ctx.stroke();
     }
+
+    // Scope on top
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.fillStyle = '#0f172a';
+    this.roundRect(ctx, 12, -15, 24, 8, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(36, -11, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath();
+    ctx.arc(35, -12.2, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Front arm supporting the barrel
+    ctx.strokeStyle = '#e0a57a';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(6, 12);
+    ctx.lineTo(40, 5);
+    ctx.stroke();
+    ctx.fillStyle = '#e0a57a';
+    ctx.beginPath();
+    ctx.arc(41, 3, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Silenced shot: a soft grey puff instead of a bright flash
+    if (sleeper.muzzleFlashMs > 0) {
+      const k = sleeper.muzzleFlashMs / 100;
+      ctx.fillStyle = `rgba(203, 213, 225, ${0.55 * k})`;
+      ctx.beginPath();
+      ctx.arc(RIFLE_MUZZLE_DIST + 6, 0, 5 + (1 - k) * 9, 0, Math.PI * 2);
+      ctx.arc(RIFLE_MUZZLE_DIST + 14, -3, 3 + (1 - k) * 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // ---- Head (drawn last: cheek resting near the stock) ----
+    const hx = px + 20;
+    const hy = py - 28 + idle;
+    const lookLeft = Math.cos(sleeper.gunAngle) < 0;
+    const dir = lookLeft ? -1 : 1;
+    ctx.fillStyle = '#e0a57a';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Ear
+    ctx.beginPath();
+    ctx.arc(hx - dir * 16, hy + 3, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Messy black hair with a tuft
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.arc(hx, hy - 4, 19, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.quadraticCurveTo(hx + 8, hy - 14, hx - 2, hy - 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(hx + 2, hy - 22);
+    ctx.quadraticCurveTo(hx + 10, hy - 34, hx + 14, hy - 26);
+    ctx.quadraticCurveTo(hx + 8, hy - 26, hx + 6, hy - 20);
+    ctx.fill();
+    // Aiming face: one eye squinting along the scope
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.arc(hx + dir * 8, hy + 1, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(hx + dir * 0, hy + 1);
+    ctx.lineTo(hx - dir * 5, hy);
+    ctx.stroke();
+    // Focused little mouth
+    ctx.beginPath();
+    ctx.moveTo(hx + dir * 4, hy + 10);
+    ctx.lineTo(hx + dir * 9, hy + 9);
+    ctx.stroke();
+    // Rosy cheek
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.35)';
+    ctx.beginPath();
+    ctx.arc(hx + dir * 10, hy + 7, 3.5, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.restore();
+
+    if (reloadProgress > 0 && reloadProgress < 1) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(
+        sleeper.gunPivotX + 18,
+        sleeper.gunPivotY - 74,
+        15,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * reloadProgress
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawCoins(ctx: CanvasRenderingContext2D, coins: CoinTarget[], timeSec: number): void {
+    for (const c of coins) {
+      const fade = Math.min(1, c.lifeMs / 900);
+      const blink = c.lifeMs < 1500 ? (Math.sin(timeSec * 22) > 0 ? 1 : 0.45) : 1;
+      const spin = Math.abs(Math.cos(timeSec * 3 + c.bobPhase)) * 0.65 + 0.35;
+      const gold = c.kind === 'gold';
+      ctx.save();
+      ctx.globalAlpha = fade * blink;
+      ctx.translate(c.x, c.y);
+
+      // Soft glow so coins read against the dark room
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, c.radius * 2.2);
+      glow.addColorStop(0, gold ? 'rgba(253, 224, 71, 0.55)' : 'rgba(226, 232, 240, 0.45)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.radius * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.scale(spin, 1);
+      const face = ctx.createLinearGradient(0, -c.radius, 0, c.radius);
+      face.addColorStop(0, gold ? '#fef08a' : '#f8fafc');
+      face.addColorStop(1, gold ? '#ca8a04' : '#94a3b8');
+      ctx.fillStyle = face;
+      ctx.strokeStyle = gold ? '#854d0e' : '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, c.radius - 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = gold ? '#713f12' : '#334155';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(gold ? '+3' : '+2', 0, 0.5);
+      ctx.restore();
+    }
   }
 
   private drawSpeechBubble(ctx: CanvasRenderingContext2D, sleeper: SleeperState): void {
@@ -1293,7 +1515,7 @@ export class CartoonRenderer {
       ctx.strokeStyle = 'rgba(253, 224, 71, 0.6)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(418, 454, 18, 0, Math.PI * 2);
+      ctx.arc(LAYOUT.lamp.x, LAYOUT.lamp.y, 18, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
@@ -1356,8 +1578,10 @@ export class CartoonRenderer {
       const progress = 1 - ft.lifeMs / ft.maxLifeMs;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - progress);
-      ctx.translate(ft.x, ft.y - progress * 34);
-      ctx.scale(ft.scale, ft.scale);
+      ctx.translate(ft.x, ft.y - Ease.outCubic(progress) * 34);
+      // Pop in with a slight overshoot during the first ~18% of its life.
+      const pop = progress < 0.18 ? 0.4 + 0.6 * Ease.outBack(progress / 0.18) : 1;
+      ctx.scale(ft.scale * pop, ft.scale * pop);
       ctx.font = '800 18px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 4;
@@ -1367,6 +1591,28 @@ export class CartoonRenderer {
       ctx.fillText(ft.text, 0, 0);
       ctx.restore();
     }
+  }
+
+  /** First-run hint pill: dark, readable, gently breathing so the eye finds it. */
+  private drawCoachHint(ctx: CanvasRenderingContext2D, text: string, timeSec: number): void {
+    ctx.save();
+    ctx.font = '800 17px system-ui, sans-serif';
+    const w = Math.min(WORLD_WIDTH - 24, ctx.measureText(text).width + 40);
+    const h = 44;
+    const x = (WORLD_WIDTH - w) / 2;
+    const y = 140;
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.strokeStyle = `rgba(253, 224, 71, ${0.55 + 0.45 * pulse})`;
+    ctx.lineWidth = 2.5;
+    this.roundRect(ctx, x, y, w, h, 22);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fef9c3';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, WORLD_WIDTH / 2, y + h / 2 + 1, w - 24);
+    ctx.restore();
   }
 
   private drawZzzBubbles(ctx: CanvasRenderingContext2D, zzzs: ZzzBubble[]): void {
@@ -1387,8 +1633,8 @@ export class CartoonRenderer {
   private drawMoonlightMotes(ctx: CanvasRenderingContext2D, timeSec: number): void {
     ctx.save();
     for (let i = 0; i < 14; i++) {
-      const mx = 55 + ((i * 53 + Math.sin(timeSec * 0.7 + i) * 14) % 240);
-      const my = 215 + ((i * 39 + timeSec * (7 + (i % 3) * 3)) % 350);
+      const mx = LAYOUT.window.dx + 55 + ((i * 53 + Math.sin(timeSec * 0.7 + i) * 14) % 300);
+      const my = 150 + ((i * 39 + timeSec * (7 + (i % 3) * 3)) % (LAYOUT.floorY - 130));
       const alpha = 0.14 + 0.14 * Math.sin(timeSec * 2.1 + i * 1.3);
       ctx.fillStyle = `rgba(224, 242, 254, ${alpha.toFixed(2)})`;
       ctx.beginPath();

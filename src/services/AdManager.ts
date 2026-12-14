@@ -1,26 +1,37 @@
 import { Capacitor } from '@capacitor/core';
 import {
   AdMob,
+  AdmobConsentStatus,
   BannerAdPluginEvents,
   BannerAdPosition,
   BannerAdSize,
   InterstitialAdPluginEvents,
+  MaxAdContentRating,
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
-import { AD_CONFIG, getActiveAndroidAdIds } from '../config/ads';
+import { AD_CONFIG, getActiveAndroidAdIds, shouldShowInterstitial } from '../config/ads';
+import { storage } from './Storage';
 import { audioEngine } from './AudioEngine';
+import { nativeBridge } from './NativeBridge';
+import { telemetry } from './Telemetry';
 
 /**
  * Unified AdManager supporting Native Android (AdMob) & Web.
- * Protects Day-1 retention by skipping interstitials on Night 1.
+ * Protects Day-1 retention on Night 1 while maximizing live fill with Adaptive Banners,
+ * dual-unit fallback, UMP consent, and policy-safe interstitial pacing.
  */
 class AdManager {
   private initialized = false;
   private bannerVisible = false;
   private activeBannerSlot: 'primary' | 'secondary' | null = null;
+  private bannerOrientation: 'portrait' | 'landscape' = 'portrait';
+  private bannerFallbackUsed = false;
   private lastInterstitialAt = 0;
+  /** Eligible ad moments since the last full-screen ad (for every-2nd pacing). */
+  private triggersSinceLast = 0;
   private interstitialPrepared = false;
   private preloadPromise: Promise<void> | null = null;
+  private preloadRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly isNative = Capacitor.isNativePlatform();
 
   async init(): Promise<void> {
@@ -29,23 +40,55 @@ class AdManager {
 
     if (this.isNative) {
       try {
+        try {
+          const consent = await AdMob.requestConsentInfo();
+          if (consent.status === AdmobConsentStatus.REQUIRED && consent.isConsentFormAvailable) {
+            await AdMob.showConsentForm();
+          }
+        } catch {
+          // Non-blocking fallback when offline or outside EEA
+        }
+
         await AdMob.initialize({
           initializeForTesting: AD_CONFIG.useTestAds,
+          maxAdContentRating: MaxAdContentRating.ParentalGuidance,
         });
+        void AdMob.setApplicationMuted({ muted: audioEngine.isMuted() }).catch(() => {});
+
         void AdMob.addListener(BannerAdPluginEvents.SizeChanged, (info: { width?: number; height?: number }) => {
           const h = typeof info?.height === 'number' && info.height > 0 ? info.height : 60;
           this.setBannerOffset(this.bannerVisible ? h : 0);
         });
+        void AdMob.addListener(BannerAdPluginEvents.Loaded, () => {
+          this.bannerFallbackUsed = false;
+          telemetry.log('ad_shown', { type: 'banner', slot: this.activeBannerSlot ?? 'primary' });
+        });
         void AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
+          if (this.bannerVisible && !this.bannerFallbackUsed && this.activeBannerSlot) {
+            const ids = getActiveAndroidAdIds();
+            if (ids.bannerFallback) {
+              this.bannerFallbackUsed = true;
+              void this.mountBannerAdUnit(ids.bannerFallback, true);
+              return;
+            }
+          }
           this.bannerVisible = false;
           this.activeBannerSlot = null;
           this.setBannerOffset(0);
+        });
+        void AdMob.addListener(InterstitialAdPluginEvents.Loaded, () => {
+          this.interstitialPrepared = true;
         });
         void this.preloadInterstitial();
       } catch (err) {
         console.warn('[AdManager] Native AdMob init skipped:', err);
       }
     }
+  }
+
+  syncAudioMute(muted: boolean): void {
+    if (!this.isNative || !this.initialized) return;
+    void AdMob.setApplicationMuted({ muted }).catch(() => {});
   }
 
   async preloadInterstitial(): Promise<void> {
@@ -64,6 +107,12 @@ class AdManager {
         this.interstitialPrepared = true;
       } catch {
         this.interstitialPrepared = false;
+        if (this.preloadRetryTimer === null) {
+          this.preloadRetryTimer = setTimeout(() => {
+            this.preloadRetryTimer = null;
+            void this.preloadInterstitial();
+          }, 8000);
+        }
       } finally {
         this.preloadPromise = null;
       }
@@ -80,29 +129,47 @@ class AdManager {
     document.documentElement.style.setProperty('--ad-banner-height', `${reserved}px`);
   }
 
-  async showBanner(slotKind: 'primary' | 'secondary' = 'primary'): Promise<void> {
-    if (this.bannerVisible && this.activeBannerSlot === slotKind) return;
+  private async mountBannerAdUnit(adId: string, replaceExisting: boolean): Promise<void> {
+    if (replaceExisting) {
+      await AdMob.removeBanner().catch(() => {});
+    }
+    await AdMob.showBanner({
+      adId,
+      adSize: BannerAdSize.ADAPTIVE_BANNER,
+      position: BannerAdPosition.BOTTOM_CENTER,
+      margin: 0,
+      isTesting: AD_CONFIG.useTestAds,
+    });
+  }
 
-    const switchingSlot = this.activeBannerSlot !== null && this.activeBannerSlot !== slotKind;
+  refreshBannerForOrientation(): void {
+    if (!this.isNative || !this.bannerVisible || !this.activeBannerSlot) return;
+    const curOrient = nativeBridge.getOrientationMode();
+    if (curOrient !== this.bannerOrientation) {
+      void this.showBanner(this.activeBannerSlot, true);
+    }
+  }
+
+  async showBanner(slotKind: 'primary' | 'secondary' = 'primary', forceRefresh = false): Promise<void> {
+    const curOrient = nativeBridge.getOrientationMode();
+    if (!forceRefresh && this.bannerVisible && this.activeBannerSlot === slotKind && this.bannerOrientation === curOrient) {
+      return;
+    }
+
+    const switchingOrRotating =
+      forceRefresh || (this.activeBannerSlot !== null && (this.activeBannerSlot !== slotKind || this.bannerOrientation !== curOrient));
     this.bannerVisible = true;
     this.activeBannerSlot = slotKind;
+    this.bannerOrientation = curOrient;
+    this.bannerFallbackUsed = false;
 
     if (this.isNative) {
-      this.setBannerOffset(76);
+      this.setBannerOffset(curOrient === 'landscape' ? 60 : 76);
       try {
         const ids = getActiveAndroidAdIds();
         const adId = slotKind === 'secondary' && ids.bannerSecondary ? ids.bannerSecondary : ids.banner;
         if (!adId) return;
-        if (switchingSlot) {
-          await AdMob.removeBanner().catch(() => {});
-        }
-        await AdMob.showBanner({
-          adId,
-          adSize: BannerAdSize.BANNER,
-          position: BannerAdPosition.BOTTOM_CENTER,
-          margin: 0,
-          isTesting: AD_CONFIG.useTestAds,
-        });
+        await this.mountBannerAdUnit(adId, switchingOrRotating);
       } catch (err) {
         this.bannerVisible = false;
         this.activeBannerSlot = null;
@@ -153,11 +220,23 @@ class AdManager {
     trigger: 'start_night' | 'next_night' | 'level_clear' | 'game_over',
     levelId = 2
   ): Promise<void> {
-    // Protect first-time Night 1 launch, but show when starting Night 2+, Next Night button, or Losing!
-    if (trigger === 'start_night' && levelId <= 1) return;
-
+    // Gentle pacing: no full-screen ads for new players, then every 2nd moment, 90s apart.
+    void levelId;
+    const save = storage.getData();
+    const clearedNights = Math.max(
+      save.highestUnlockedLevel - 1,
+      save.runnerUnlockedLevel - 1,
+      save.huntUnlockedLevel - 1,
+    );
+    this.triggersSinceLast += 1;
     const now = Date.now();
-    if (now - this.lastInterstitialAt < AD_CONFIG.interstitialCooldownMs) {
+    if (
+      !shouldShowInterstitial({
+        clearedNights,
+        triggersSinceLast: this.triggersSinceLast,
+        msSinceLast: this.lastInterstitialAt === 0 ? Number.POSITIVE_INFINITY : now - this.lastInterstitialAt,
+      })
+    ) {
       return;
     }
 
@@ -176,6 +255,10 @@ class AdManager {
         }
         if (!this.interstitialPrepared) {
           return;
+        }
+        const hadBanner = this.bannerVisible;
+        if (hadBanner) {
+          await AdMob.hideBanner().catch(() => {});
         }
         audioEngine.handleVisibility(true);
         await new Promise<void>(async (resolve) => {
@@ -201,6 +284,8 @@ class AdManager {
         });
         if (shown) {
           this.lastInterstitialAt = Date.now();
+          this.triggersSinceLast = 0;
+          telemetry.log('ad_shown', { type: 'interstitial', trigger, levelId });
         }
       } catch (err) {
         console.warn('[AdManager] Interstitial skipped:', err);
@@ -216,6 +301,7 @@ class AdManager {
     const w = window as unknown as { adBreak?: (opts: Record<string, unknown>) => void };
     if (typeof w.adBreak === 'function') {
       this.lastInterstitialAt = now;
+      this.triggersSinceLast = 0;
       audioEngine.handleVisibility(true);
       try {
         await new Promise<void>((resolve) => {

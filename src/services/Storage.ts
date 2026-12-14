@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { hasFinishedOnboarding } from './Onboarding';
 import type { GameLang } from '../config/i18n';
 import {
   BLASTER_SKINS,
@@ -24,6 +25,79 @@ import {
 export const MAX_STAMINA = 5;
 export const STAMINA_REGEN_MS = 10 * 60 * 1000; // 10 minutes per stamina bolt
 export const STAMINA_REFILL_COST = 50;
+
+export type HudControlId = 'joy' | 'shoot' | 'bat' | 'jump' | 'aim' | 'reload';
+
+export interface HudControlPos {
+  xPct: number;
+  yPct: number;
+  scale: number;
+  alpha: number;
+}
+
+export type HudLayoutMap = Record<HudControlId, HudControlPos>;
+export type HudPresetId = 'default' | 'claw' | 'lefty';
+
+export const HUD_PRESETS: Record<HudPresetId, HudLayoutMap> = {
+  default: {
+    joy: { xPct: 14, yPct: 79, scale: 1.0, alpha: 0.92 },
+    shoot: { xPct: 87, yPct: 80, scale: 1.08, alpha: 0.94 },
+    bat: { xPct: 74, yPct: 82, scale: 1.0, alpha: 0.92 },
+    jump: { xPct: 87, yPct: 58, scale: 0.96, alpha: 0.92 },
+    aim: { xPct: 75, yPct: 62, scale: 0.96, alpha: 0.92 },
+    reload: { xPct: 62, yPct: 85, scale: 0.9, alpha: 0.88 },
+  },
+  claw: {
+    joy: { xPct: 14, yPct: 78, scale: 1.0, alpha: 0.92 },
+    shoot: { xPct: 15, yPct: 33, scale: 1.12, alpha: 0.95 },
+    aim: { xPct: 88, yPct: 43, scale: 1.0, alpha: 0.92 },
+    jump: { xPct: 88, yPct: 66, scale: 0.98, alpha: 0.92 },
+    bat: { xPct: 76, yPct: 82, scale: 1.04, alpha: 0.94 },
+    reload: { xPct: 64, yPct: 85, scale: 0.9, alpha: 0.88 },
+  },
+  lefty: {
+    joy: { xPct: 86, yPct: 79, scale: 1.0, alpha: 0.92 },
+    shoot: { xPct: 13, yPct: 80, scale: 1.08, alpha: 0.94 },
+    bat: { xPct: 26, yPct: 82, scale: 1.0, alpha: 0.92 },
+    jump: { xPct: 13, yPct: 58, scale: 0.96, alpha: 0.92 },
+    aim: { xPct: 25, yPct: 62, scale: 0.96, alpha: 0.92 },
+    reload: { xPct: 38, yPct: 85, scale: 0.9, alpha: 0.88 },
+  },
+};
+
+function cloneHudLayout(src: HudLayoutMap): HudLayoutMap {
+  return {
+    joy: { ...src.joy },
+    shoot: { ...src.shoot },
+    bat: { ...src.bat },
+    jump: { ...src.jump },
+    aim: { ...src.aim },
+    reload: { ...src.reload },
+  };
+}
+
+function sanitizeHudLayout(raw: unknown): HudLayoutMap {
+  const base = cloneHudLayout(HUD_PRESETS.default);
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Partial<Record<HudControlId, Partial<HudControlPos>>>;
+  (Object.keys(base) as HudControlId[]).forEach((key) => {
+    const item = obj[key];
+    if (!item || typeof item !== 'object') return;
+    if (typeof item.xPct === 'number' && Number.isFinite(item.xPct)) {
+      base[key].xPct = Math.max(6, Math.min(94, Math.round(item.xPct)));
+    }
+    if (typeof item.yPct === 'number' && Number.isFinite(item.yPct)) {
+      base[key].yPct = Math.max(18, Math.min(92, Math.round(item.yPct)));
+    }
+    if (typeof item.scale === 'number' && Number.isFinite(item.scale)) {
+      base[key].scale = Math.max(0.7, Math.min(1.45, Number(item.scale.toFixed(2))));
+    }
+    if (typeof item.alpha === 'number' && Number.isFinite(item.alpha)) {
+      base[key].alpha = Math.max(0.4, Math.min(1, Number(item.alpha.toFixed(2))));
+    }
+  });
+  return base;
+}
 
 export interface DdaModifiers {
   speedScale: number;
@@ -94,6 +168,9 @@ export interface SaveData {
   cityPoints: number;
   dailyRaidDate: string;
   challengesWon: number;
+  hudLayout?: HudLayoutMap;
+  /** True once the first-run night (with coach hints) has been won. */
+  onboardingDone?: boolean;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
@@ -150,6 +227,8 @@ const DEFAULT_SAVE: SaveData = {
   cityPoints: 0,
   dailyRaidDate: '',
   challengesWon: 0,
+  onboardingDone: false,
+  hudLayout: cloneHudLayout(HUD_PRESETS.default),
 };
 
 export class StorageService {
@@ -267,6 +346,8 @@ export class StorageService {
         cityPoints: safeInt(parsed.cityPoints, 0),
         dailyRaidDate: typeof parsed.dailyRaidDate === 'string' ? parsed.dailyRaidDate : '',
         challengesWon: safeInt(parsed.challengesWon, 0),
+        onboardingDone: parsed.onboardingDone === true,
+        hudLayout: sanitizeHudLayout(parsed.hudLayout),
       };
     } catch {
       return {
@@ -276,6 +357,7 @@ export class StorageService {
         ranksByLevel: {},
         failsByLevel: {},
         achievements: [],
+        hudLayout: cloneHudLayout(HUD_PRESETS.default),
       };
     }
   }
@@ -626,19 +708,48 @@ export class StorageService {
     return this.data.city || 'Bengaluru';
   }
 
+  isOnboardingDone(): boolean {
+    return hasFinishedOnboarding(this.data);
+  }
+
+  markOnboardingDone(): void {
+    if (this.data.onboardingDone) return;
+    this.data.onboardingDone = true;
+    this.save();
+  }
+
+  getHudLayout(): HudLayoutMap {
+    return cloneHudLayout(sanitizeHudLayout(this.data.hudLayout));
+  }
+
+  setHudLayout(layout: HudLayoutMap): void {
+    this.data.hudLayout = sanitizeHudLayout(layout);
+    this.save();
+  }
+
+  applyHudPreset(preset: HudPresetId): HudLayoutMap {
+    const next = cloneHudLayout(HUD_PRESETS[preset] ?? HUD_PRESETS.default);
+    this.data.hudLayout = next;
+    this.save();
+    return cloneHudLayout(next);
+  }
+
   setCity(cityName: string): void {
     if (!MOHALLA_CITIES.some((c) => c.name === cityName)) return;
     this.data.city = cityName;
     this.save();
   }
 
-  getMohallaLeaderboard(): Array<{ name: string; totalPoints: number; isUserCity: boolean; rank: number }> {
+  /**
+   * City ladder. There is no online server yet, so other cities are fixed *target scores* to climb
+   * past (isTarget), never presented as real players. The user's row shows only points they earned.
+   */
+  getMohallaLeaderboard(): Array<{ name: string; totalPoints: number; isUserCity: boolean; isTarget: boolean; rank: number }> {
     const userCity = this.getCity();
-    const sorted = MOHALLA_CITIES.map((c) => ({
-      name: c.name,
-      totalPoints: c.basePoints + (c.name === userCity ? this.data.cityPoints : 0),
-      isUserCity: c.name === userCity,
-    }))
+    const sorted = [
+      ...MOHALLA_CITIES.map((c) => ({ name: c.name, totalPoints: c.basePoints, isUserCity: false, isTarget: true })),
+      { name: userCity, totalPoints: this.data.cityPoints, isUserCity: true, isTarget: false },
+    ]
       .sort((a, b) => b.totalPoints - a.totalPoints)
       .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
     return sorted;

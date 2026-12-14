@@ -38,7 +38,16 @@ import {
   parseIncomingChallenge,
   type ChallengeData,
 } from '../services/ShareCard';
-import { ACHIEVEMENTS, STAMINA_REFILL_COST, storage, type AchievementDef } from '../services/Storage';
+import {
+  ACHIEVEMENTS,
+  HUD_PRESETS,
+  STAMINA_REFILL_COST,
+  storage,
+  type AchievementDef,
+  type HudControlId,
+  type HudControlPos,
+  type HudPresetId,
+} from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
 
 type ScreenName =
@@ -48,6 +57,7 @@ type ScreenName =
   | 'heroes'
   | 'levels'
   | 'mohalla'
+  | 'hud_layout'
   | 'badges'
   | 'guide'
   | 'legal'
@@ -64,6 +74,11 @@ const SVG = {
   sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
   moon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
   pause: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+  fire: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>`,
+  scope: `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>`,
+  jump: `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>`,
+  bat: `<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  reload: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><polyline points="21 3 21 9 15 9"/></svg>`,
 };
 
 export class UIController {
@@ -99,8 +114,43 @@ export class UIController {
     this.hunt3dEngine = hunt3dEngine;
     this.applyTheme();
     this.bindGlobalControls();
-    this.renderAppHub();
-    void adManager.showBanner();
+    // Brand-new players skip the 3-game hub and go straight to the hook (docs/GROWTH_STRATEGY.md move 1).
+    if (!storage.isOnboardingDone() && !this.pendingChallenge) {
+      this.renderFirstRunSplash();
+    } else {
+      this.renderAppHub();
+      void adManager.showBanner();
+    }
+  }
+
+  /** One screen, one button: the game's hook, then straight into Night 1 with coach hints. */
+  private renderFirstRunSplash(): void {
+    this.stopStaminaTicker();
+    this.currentScreen = 'hub';
+    this.setActiveMode('sniper');
+    telemetry.log('first_open', {});
+    this.root.innerHTML = `
+      <div class="screen-backdrop first-run">
+        <div class="card first-run-card">
+          <div class="game-badge">MACHCHHAR</div>
+          <h2 class="first-run-title">Dadaji ko mat jagao!</h2>
+          <p class="subtitle">Mosquitoes want to bite sleeping Grandpa. You're <strong>Chhotu</strong> with a silent sniper rifle.</p>
+          <ul class="first-run-points">
+            <li>🎯 One careful shot, one mosquito</li>
+            <li>🪙 Shoot coins to earn bullets</li>
+            <li>🤫 Too much noise and Dadaji wakes up!</li>
+          </ul>
+          <button id="first-play-btn" class="btn-primary first-run-play" type="button">▶ PLAY NIGHT 1</button>
+        </div>
+      </div>
+    `;
+    this.root.querySelector('#first-play-btn')?.addEventListener('click', () => {
+      audioEngine.unlock();
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.loadout = { tutorial: true };
+      this.tryLaunchCampaign(1, 'sleeper');
+    });
   }
 
   private get activeEngine(): GameEngine | Runner3DEngine | Hunt3DEngine {
@@ -118,6 +168,8 @@ export class UIController {
     document.body.classList.toggle('mode-3d', useAny3d && !showcaseOnly);
     document.body.classList.toggle('mode-hunt', useHunt && !showcaseOnly);
     document.body.classList.toggle('showcase-3d', useAny3d && showcaseOnly);
+    nativeBridge.setOrientationMode('landscape'); // whole app is landscape-first
+    adManager.refreshBannerForOrientation();
 
     // Suspend hidden engines completely so 2D & 3D loops never contend for GPU/CPU!
     this.engine.setSuspended(useAny3d);
@@ -440,6 +492,18 @@ export class UIController {
     const isHunt = hud.playStyle === 'hunt3d' || this.activeMode === 'hunt3d';
     const isAny3d = isHunt || hud.playStyle === 'runner3d' || this.activeMode === 'runner3d';
 
+    const noiseEl = this.root.querySelector('#hud-noise') as HTMLElement | null;
+    if (noiseEl && typeof hud.noisePct === 'number') {
+      const pct = Math.max(0, Math.min(100, hud.noisePct));
+      const fill = this.root.querySelector('#hud-noise-fill') as HTMLElement | null;
+      const icon = this.root.querySelector('#hud-noise-icon');
+      if (fill) fill.style.width = `${pct}%`;
+      if (icon) icon.textContent = pct >= 85 ? '😳' : pct >= 55 ? '😪' : '😴';
+      noiseEl.setAttribute('aria-valuenow', String(pct));
+      noiseEl.classList.toggle('is-warn', pct >= 55 && pct < 85);
+      noiseEl.classList.toggle('is-danger', pct >= 85);
+    }
+
     if (heartsEl) {
       if (isHunt) {
         const bites = hud.bitesCount ?? 0;
@@ -493,9 +557,12 @@ export class UIController {
       }
     }
     const aimBtn = this.root.querySelector('#hud-aim-btn') as HTMLButtonElement | null;
+    const aimLbl = this.root.querySelector('#hud-aim-lbl') as HTMLElement | null;
     const batBtn = this.root.querySelector('#hud-bat-btn') as HTMLButtonElement | null;
+    const batLbl = this.root.querySelector('#hud-bat-lbl') as HTMLElement | null;
     const jumpBtn = this.root.querySelector('#hud-jump-btn') as HTMLButtonElement | null;
     const shootBtn = this.root.querySelector('#hud-shoot-btn') as HTMLButtonElement | null;
+    const reloadBtn = this.root.querySelector('#hud-reload-btn') as HTMLButtonElement | null;
     const ammoTextEl = this.root.querySelector('#hud-ammo-text') as HTMLElement | null;
     if (isAny3d) {
       const charge = Math.min(100, Math.max(0, Math.round(hud.shockwavePct ?? 0)));
@@ -520,29 +587,33 @@ export class UIController {
       if (aimBtn) {
         aimBtn.classList.toggle('hidden', !isHunt);
         aimBtn.classList.toggle('is-active', Boolean(hud.adsZoom));
-        aimBtn.innerHTML = hud.adsZoom ? '🎯 2X ON <kbd class="hud-kbd">V</kbd>' : '🎯 AIM <kbd class="hud-kbd">V</kbd>';
+      }
+      if (aimLbl) {
+        aimLbl.textContent = hud.adsZoom ? '2X ON' : 'AIM';
       }
       if (shootBtn) {
         shootBtn.classList.remove('hidden');
         shootBtn.disabled = hud.mode === 'campaign' && hud.bulletsRemaining <= 0;
       }
       if (jumpBtn) jumpBtn.classList.remove('hidden');
+      if (reloadBtn) {
+        reloadBtn.classList.remove('hidden');
+        reloadBtn.classList.toggle('is-active', hud.reloadMs > 0);
+      }
       if (batBtn) {
         batBtn.classList.remove('hidden');
         batBtn.classList.toggle('is-ready', charge >= 100);
         batBtn.classList.toggle('is-bat-hot', Boolean(hud.batInRange) && charge < 100);
-        batBtn.innerHTML =
-          charge >= 100
-            ? `💥 MEGA ZAP! <kbd class="hud-kbd">Space</kbd>`
-            : hud.batInRange
-              ? `⚡ HIT! ${charge}% <kbd class="hud-kbd">Space</kbd>`
-              : `⚡ BAT ${charge}% <kbd class="hud-kbd">Space</kbd>`;
+      }
+      if (batLbl) {
+        batLbl.textContent = charge >= 100 ? 'MEGA!' : hud.batInRange ? `HIT ${charge}%` : `${charge}%`;
       }
     } else {
       if (aimBtn) aimBtn.classList.add('hidden');
       if (shootBtn) shootBtn.classList.add('hidden');
       if (batBtn) batBtn.classList.add('hidden');
       if (jumpBtn) jumpBtn.classList.add('hidden');
+      if (reloadBtn) reloadBtn.classList.add('hidden');
       if (ammoTextEl) {
         if (hud.racketMs > 0) {
           ammoTextEl.textContent = '⚡ INFINITE ZAP';
@@ -867,7 +938,7 @@ export class UIController {
     this.root.querySelector('#menu-mute-btn')?.addEventListener('click', () => {
       audioEngine.unlock();
       nativeBridge.haptic('ui');
-      audioEngine.toggleMute();
+      adManager.syncAudioMute(audioEngine.toggleMute());
       rerender();
     });
 
@@ -949,7 +1020,7 @@ export class UIController {
 
           <div class="hub-social-row">
             <button id="mohalla-btn" class="stage-meta-chip profile-pill-btn" type="button">
-              🏙️ ${this.escapeHtml(storage.getCity())} #${myCityRow?.rank ?? 1} · Mohalla Wars
+              🏙️ ${this.escapeHtml(storage.getCity())} · ${(myCityRow?.totalPoints ?? 0).toLocaleString()} pts · City Ladder
             </button>
             <button id="daily-raid-btn" class="stage-meta-chip profile-pill-btn ${raidReady ? 'daily-raid-hot' : ''}" type="button">
               🔥 8PM Raid ${raidReady ? '· +80 🪙' : '· 2× Score'}
@@ -977,11 +1048,11 @@ export class UIController {
 
             <div class="app-portal-card app-portal-hunt">
               <div class="portal-art-badge">🪖</div>
-              <div class="portal-badge-tag">GAME 3 · PUBG MOSQUITO ROYALE</div>
+              <div class="portal-badge-tag">GAME 3 · 3D MOSQUITO HUNT</div>
               <h2>${this.escapeHtml(t.gameHuntTab)}</h2>
-              <p>2-Story Pochinki Compound &amp; ${this.escapeHtml(storage.getCity())} (${osmBadge}) — Climb Stairs, Shrinking Zone, Airdrops &amp; Scope Aim!</p>
+              <p>Dadaji's 2-story haveli &amp; ${this.escapeHtml(storage.getCity())} (${osmBadge}): climb stairs, grab supply crates &amp; scope-aim the swarm!</p>
               <div class="portal-meta">Stage ${nextHunt}/${TOTAL_HUNT_LEVELS} · ${huntCfg.huntZone === 'city' ? '🏙️ City' : '🏠 Compound'} · 🩸 ${storage.getHuntBiteLimit()} Bites</div>
-              <button id="open-app-hunt" class="btn-hunt">DROP IN 3D ROYALE</button>
+              <button id="open-app-hunt" class="btn-hunt">START 3D HUNT</button>
             </div>
           </div>
 
@@ -1151,7 +1222,11 @@ export class UIController {
       }
               </p>
             </div>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+              ${isAny3d
+        ? `<button id="open-hud-layout-btn" class="stage-meta-chip profile-pill-btn" type="button" title="Drag & place combat buttons">🎛️ Controls</button>`
+        : ''
+      }
               <button id="toggle-boosters-btn" class="stage-meta-chip profile-pill-btn" type="button">
                 ⚡ Gear${activeBoosterCount > 0 ? ` (${activeBoosterCount})` : ''}
               </button>
@@ -1238,6 +1313,11 @@ export class UIController {
       audioEngine.playUiClick();
       this.boostersOpen = !this.boostersOpen;
       this.renderMenu();
+    });
+
+    this.root.querySelector('#open-hud-layout-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderHudLayoutModal('menu');
     });
 
     this.root.querySelectorAll('.hero-chip').forEach((btn) => {
@@ -1574,6 +1654,7 @@ export class UIController {
 
           <div class="btn-stack">
             <button id="profile-heroes-btn" class="btn-3d">🌟 ALL HEROES &amp; 3D AVATARS (${save.unlockedCharacters.length}/${RUNNER_CHARACTERS.length})</button>
+            <button id="profile-controls-btn" class="btn-secondary">🎛️ CUSTOMIZE HUD BUTTONS (DRAG &amp; PLACE)</button>
             <button id="profile-share-btn" class="btn-reward">📤 SHARE MY RANK</button>
             <button id="profile-back-btn" class="btn-primary">← BACK TO MENU</button>
           </div>
@@ -1665,6 +1746,11 @@ export class UIController {
     this.root.querySelector('#profile-heroes-btn')?.addEventListener('click', () => {
       audioEngine.playUiClick();
       this.renderHeroGalleryModal();
+    });
+
+    this.root.querySelector('#profile-controls-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderHudLayoutModal('profile');
     });
 
     this.root.querySelector('#profile-back-btn')?.addEventListener('click', () => {
@@ -1927,11 +2013,174 @@ export class UIController {
     });
   }
 
+  private getControlStyleAttr(pos: HudControlPos): string {
+    return `left:clamp(42px, ${pos.xPct}%, calc(100% - 42px));top:clamp(74px, ${pos.yPct}%, calc(100% - 42px - var(--ad-banner-offset, 0px)));transform:translate(-50%, -50%) scale(${pos.scale});opacity:${pos.alpha};`;
+  }
+
+  /**
+   * Full-screen, WYSIWYG editor for the 3D combat HUD. Controls are placed with the exact same
+   * style rule the live HUD uses, so what the player drags here is what they get in-game.
+   */
+  private renderHudLayoutModal(returnTo: 'menu' | 'profile' | 'paused'): void {
+    this.stopStaminaTicker();
+    this.currentScreen = 'hud_layout';
+    let layout = storage.getHudLayout();
+    let selected: HudControlId = 'shoot';
+
+    const CONTROLS: Array<{ id: HudControlId; label: string; icon: string; cls: string }> = [
+      { id: 'joy', label: 'Move', icon: '', cls: 'pubg-joy-preview' },
+      { id: 'shoot', label: 'FIRE', icon: SVG.fire, cls: 'pubg-shoot' },
+      { id: 'bat', label: 'BAT', icon: SVG.bat, cls: 'pubg-bat' },
+      { id: 'jump', label: 'JUMP', icon: SVG.jump, cls: 'pubg-jump' },
+      { id: 'aim', label: 'AIM', icon: SVG.scope, cls: 'pubg-aim' },
+      { id: 'reload', label: 'R', icon: SVG.reload, cls: 'pubg-reload' },
+    ];
+    const NAMES: Record<HudControlId, string> = {
+      joy: 'Joystick',
+      shoot: 'Fire',
+      bat: 'Electric Bat',
+      jump: 'Jump',
+      aim: 'Scope Aim',
+      reload: 'Reload',
+    };
+    const PRESETS: Array<{ id: HudPresetId; label: string }> = [
+      { id: 'default', label: 'Classic' },
+      { id: 'claw', label: '4-Finger Claw' },
+      { id: 'lefty', label: 'Left-Handed' },
+    ];
+
+    const controlsHtml = CONTROLS.map((c) =>
+      c.id === 'joy'
+        ? `<div class="hud-edit-ctrl pubg-ctrl-pos hunt-joy-pad" data-ctrl="joy" style="${this.getControlStyleAttr(layout.joy)}">
+             <div class="hunt-joy-ring"><div class="hunt-joy-knob">WALK</div></div>
+           </div>`
+        : `<div class="hud-edit-ctrl pubg-btn ${c.cls} pubg-ctrl-pos" data-ctrl="${c.id}" style="${this.getControlStyleAttr(layout[c.id])}">${c.icon}<span class="pubg-btn-lbl">${c.label}</span></div>`,
+    ).join('');
+
+    this.root.innerHTML = `
+      <div id="hud-edit-stage" class="hud-edit-stage">
+        <div class="hud-edit-grid" aria-hidden="true"></div>
+        ${controlsHtml}
+        <div class="hud-edit-panel" role="dialog" aria-label="Customize combat buttons">
+          <div class="hud-edit-row">
+            <strong class="hud-edit-title">Drag buttons to place them</strong>
+            <span id="hud-edit-selected" class="hud-edit-selected"></span>
+          </div>
+          <div class="hud-edit-row">
+            ${PRESETS.map((p) => `<button class="hud-edit-chip" data-preset="${p.id}" type="button">${p.label}</button>`).join('')}
+          </div>
+          <div class="hud-edit-row">
+            <label class="hud-edit-slider">Size <input id="hud-edit-scale" type="range" min="70" max="145" step="1" /></label>
+            <label class="hud-edit-slider">Opacity <input id="hud-edit-alpha" type="range" min="40" max="100" step="1" /></label>
+          </div>
+          <div class="hud-edit-row">
+            <button id="hud-edit-cancel" class="hud-edit-chip" type="button">Cancel</button>
+            <button id="hud-edit-save" class="hud-edit-chip is-primary" type="button">Save layout</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const stage = this.root.querySelector('#hud-edit-stage') as HTMLElement;
+    const scaleInput = this.root.querySelector('#hud-edit-scale') as HTMLInputElement;
+    const alphaInput = this.root.querySelector('#hud-edit-alpha') as HTMLInputElement;
+    const selectedLbl = this.root.querySelector('#hud-edit-selected') as HTMLElement;
+    const ctrlEls = Array.from(this.root.querySelectorAll<HTMLElement>('.hud-edit-ctrl'));
+
+    const paint = (): void => {
+      ctrlEls.forEach((el) => {
+        const id = el.dataset.ctrl as HudControlId;
+        el.setAttribute('style', this.getControlStyleAttr(layout[id]));
+        el.classList.toggle('is-selected', id === selected);
+      });
+      scaleInput.value = String(Math.round(layout[selected].scale * 100));
+      alphaInput.value = String(Math.round(layout[selected].alpha * 100));
+      selectedLbl.textContent = NAMES[selected];
+    };
+
+    ctrlEls.forEach((el) => {
+      let ptrId: number | null = null;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        ptrId = e.pointerId;
+        el.setPointerCapture?.(e.pointerId);
+        selected = el.dataset.ctrl as HudControlId;
+        nativeBridge.haptic('ui');
+        paint();
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (ptrId !== e.pointerId) return;
+        const rect = stage.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * 100;
+        const y = ((e.clientY - rect.top) / rect.height) * 100;
+        layout[selected] = {
+          ...layout[selected],
+          xPct: Math.max(6, Math.min(94, Math.round(x))),
+          yPct: Math.max(18, Math.min(92, Math.round(y))),
+        };
+        paint();
+      });
+      const end = (e: PointerEvent): void => {
+        if (ptrId !== e.pointerId) return;
+        ptrId = null;
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    });
+
+    scaleInput.addEventListener('input', () => {
+      layout[selected] = { ...layout[selected], scale: Number(scaleInput.value) / 100 };
+      paint();
+    });
+    alphaInput.addEventListener('input', () => {
+      layout[selected] = { ...layout[selected], alpha: Number(alphaInput.value) / 100 };
+      paint();
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audioEngine.playUiClick();
+        const preset = btn.dataset.preset as HudPresetId;
+        layout = storage.getHudLayout();
+        const src = HUD_PRESETS[preset] ?? HUD_PRESETS.default;
+        (Object.keys(src) as HudControlId[]).forEach((k) => {
+          layout[k] = { ...src[k] };
+        });
+        paint();
+      });
+    });
+
+    const close = (): void => {
+      if (returnTo === 'paused') {
+        this.currentScreen = 'paused';
+        this.renderPauseModal();
+      } else if (returnTo === 'profile') {
+        this.renderProfileModal();
+      } else {
+        this.renderMenu();
+      }
+    };
+
+    this.root.querySelector('#hud-edit-cancel')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      close();
+    });
+    this.root.querySelector('#hud-edit-save')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      storage.setHudLayout(layout);
+      telemetry.log('hud_layout_saved', { selected });
+      close();
+    });
+
+    paint();
+  }
+
   private renderHudShell(): void {
     this.lastHuntBitesShown = 0;
     const soundIcon = audioEngine.isMuted() ? SVG.soundOff : SVG.soundOn;
     const isHunt = this.activeMode === 'hunt3d';
     const is3d = isHunt || this.activeMode === 'runner3d';
+    const layout = storage.getHudLayout();
     this.root.innerHTML = `
       <div id="hunt-bite-flash" class="hunt-bite-flash" aria-hidden="true"></div>
       <div class="hud-bar">
@@ -1939,6 +2188,13 @@ export class UIController {
           <div id="hud-hearts" class="hud-pill">${isHunt ? `🩸 0/${storage.getHuntBiteLimit()} · ❤️❤️❤️` : '❤️❤️❤️❤️'}</div>
           <div id="hud-goal" class="hud-pill"><div class="hud-goal-stack"><span id="hud-goal-text">${isHunt ? 'Hunt 1 · 0/10' : is3d ? 'Run 1 · 0/13' : 'Night 1 · 0/8'}</span><span class="hud-goal-track"><span id="hud-goal-fill" class="hud-goal-fill" style="width:0%"></span></span></div></div>
           <button id="hud-ammo" class="hud-pill hud-ammo-btn" type="button" title="${is3d ? 'Tap or R to Reload Blaster' : 'Tap or press R to reload'}"><span id="hud-ammo-text">${is3d ? '🔫 12/12 · 23/23 · ⚡ 25%' : '🔸🔸🔸🔸🔸🔸 · 14/14 🔫'}</span></button>
+          ${is3d
+        ? ''
+        : `<div id="hud-noise" class="hud-pill hud-noise" role="meter" aria-label="Grandpa sleep meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+               <span id="hud-noise-icon" class="hud-noise-icon">😴</span>
+               <span class="hud-noise-track"><span id="hud-noise-fill" class="hud-noise-fill" style="width:0%"></span></span>
+             </div>`
+      }
         </div>
         <div class="hud-group" style="align-items:flex-end">
           <div class="hud-actions">
@@ -1965,19 +2221,20 @@ export class UIController {
         </div>
         <div id="hud-tags" class="powerup-tags"></div>
       </div>
-      ${isHunt
-        ? `<div id="hunt-joy-pad" class="hunt-joy-pad" aria-label="Move Joystick">
-             <div class="hunt-joy-ring">
-               <div id="hunt-joy-knob" class="hunt-joy-knob">WALK</div>
-             </div>
-           </div>`
-        : ''
-      }
-      <div class="hud-runner-controls">
-        <button id="hud-aim-btn" class="hud-aim-btn ${isHunt ? '' : 'hidden'}" type="button">🎯 AIM <kbd class="hud-kbd">V</kbd></button>
-        <button id="hud-shoot-btn" class="hud-shoot-btn ${is3d ? '' : 'hidden'}" type="button">🔫 SHOOT <kbd class="hud-kbd">J</kbd></button>
-        <button id="hud-jump-btn" class="hud-jump-btn ${is3d ? '' : 'hidden'}" type="button">⬆️ JUMP <kbd class="hud-kbd">${isHunt ? 'Shift' : 'W'}</kbd></button>
-        <button id="hud-bat-btn" class="hud-bat-btn ${is3d ? '' : 'hidden'}" type="button">⚡ BAT <kbd class="hud-kbd">Space</kbd></button>
+      <div class="hud-pubg-layer">
+        ${isHunt
+          ? `<div id="hunt-joy-pad" class="hunt-joy-pad pubg-ctrl-pos" style="${this.getControlStyleAttr(layout.joy)}" aria-label="Move Joystick">
+               <div class="hunt-joy-ring">
+                 <div id="hunt-joy-knob" class="hunt-joy-knob">WALK</div>
+               </div>
+             </div>`
+          : ''
+        }
+        <button id="hud-aim-btn" class="pubg-btn pubg-aim pubg-ctrl-pos ${isHunt ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.aim)}" type="button" title="Scope Zoom (V)">${SVG.scope}<span id="hud-aim-lbl" class="pubg-btn-lbl">AIM</span></button>
+        <button id="hud-jump-btn" class="pubg-btn pubg-jump pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.jump)}" type="button" title="Jump (${isHunt ? 'Shift' : 'W'})">${SVG.jump}<span class="pubg-btn-lbl">JUMP</span></button>
+        <button id="hud-bat-btn" class="pubg-btn pubg-bat pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.bat)}" type="button" title="Electric Bat (Space)">${SVG.bat}<span id="hud-bat-lbl" class="pubg-btn-lbl">25%</span></button>
+        <button id="hud-reload-btn" class="pubg-btn pubg-reload pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.reload)}" type="button" title="Reload (R)">${SVG.reload}<span class="pubg-btn-lbl">R</span></button>
+        <button id="hud-shoot-btn" class="pubg-btn pubg-shoot pubg-ctrl-pos ${is3d ? '' : 'hidden'}" style="${this.getControlStyleAttr(layout.shoot)}" type="button" title="Shoot (J)">${SVG.fire}<span class="pubg-btn-lbl">FIRE</span></button>
       </div>
     `;
 
@@ -2077,10 +2334,16 @@ export class UIController {
       else this.runner3dEngine?.swingElectricBat();
     });
 
+    bindCombatBtn('#hud-reload-btn', () => {
+      if (this.activeMode === 'hunt3d') this.hunt3dEngine?.manualReload();
+      else if (this.activeMode === 'runner3d') this.runner3dEngine?.manualReload();
+    });
+
     this.root.querySelector('#hud-mute-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       audioEngine.unlock();
       const muted = audioEngine.toggleMute();
+      adManager.syncAudioMute(muted);
       const btn = this.root.querySelector('#hud-mute-btn');
       if (btn) btn.innerHTML = muted ? SVG.soundOff : SVG.soundOn;
     });
@@ -2103,6 +2366,10 @@ export class UIController {
           <p class="subtitle">${t.pausedSub}</p>
           <div class="btn-stack">
             <button id="resume-btn" class="btn-primary">${t.resumeBtn}</button>
+            ${this.activeMode !== 'sniper'
+        ? `<button id="pause-controls-btn" class="btn-3d">🎛️ CUSTOMIZE BUTTONS (DRAG &amp; PLACE)</button>`
+        : ''
+      }
             <button id="pause-mute-btn" class="btn-secondary">${muteText}</button>
             ${nativeBridge.hasAndroidBridge()
         ? `<button id="pause-settings-btn" class="btn-secondary">ANDROID SETTINGS</button>`
@@ -2118,8 +2385,12 @@ export class UIController {
       audioEngine.playUiClick();
       this.activeEngine.resume();
     });
+    this.root.querySelector('#pause-controls-btn')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.renderHudLayoutModal('paused');
+    });
     this.root.querySelector('#pause-mute-btn')?.addEventListener('click', () => {
-      audioEngine.toggleMute();
+      adManager.syncAudioMute(audioEngine.toggleMute());
       this.renderPauseModal();
     });
     this.root.querySelector('#pause-settings-btn')?.addEventListener('click', () => {
@@ -2294,15 +2565,17 @@ export class UIController {
       (c) =>
         `<button class="hero-chip ${c.name === userCity ? 'active' : ''}" data-city="${c.name}">🏙️ ${c.name}</button>`
     ).join('');
+    // Show the next 3 targets above you, you, and the one you just passed.
+    const meIdx = Math.max(0, board.findIndex((r) => r.isUserCity));
     const rows = board
-      .slice(0, 5)
+      .slice(Math.max(0, meIdx - 3), meIdx + 2)
       .map(
         (row) => `
           <div class="badge-tile ${row.isUserCity ? 'mohalla-my-city' : ''}">
             <span class="badge-tile-icon">#${row.rank}</span>
             <div style="flex:1;text-align:left">
-              <strong>${this.escapeHtml(row.name)} ${row.isUserCity ? '(YOUR MOHALLA)' : ''}</strong>
-              <small>${row.totalPoints.toLocaleString()} Squad Points</small>
+              <strong>${row.isUserCity ? `You · ${this.escapeHtml(row.name)}` : `🎯 ${this.escapeHtml(row.name)} target`}</strong>
+              <small>${row.totalPoints.toLocaleString()} pts${row.isTarget ? ' to beat' : ' earned'}</small>
             </div>
           </div>
         `
@@ -2312,7 +2585,7 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop">
         <div class="card">
-          <div class="game-badge">CITY WARS · REAL OSM 3D MAP</div>
+          <div class="game-badge">CITY LADDER · REAL OSM 3D MAP</div>
           <h2>🏙️ ${this.escapeHtml(userCity)} · Mohalla Squads</h2>
           <p class="subtitle">Pick your city or sync real streets from OpenStreetMap (${bp.buildings.length} buildings · ${bp.lat.toFixed(3)}°, ${bp.lng.toFixed(3)}°).</p>
           <div class="hero-strip mohalla-city-grid" style="margin-bottom:8px">${cityChips}</div>
@@ -2320,6 +2593,7 @@ export class UIController {
             <button id="mohalla-sync-osm-btn" class="btn-secondary" style="flex:1;padding:7px 10px;font-size:11.5px">🌍 SYNC LIVE OSM STREETS (${this.escapeHtml(userCity.toUpperCase())})</button>
           </div>
           ${statusNote ? `<div class="goal-pill" style="margin-bottom:8px;color:var(--accent-gold-ink)">${this.escapeHtml(statusNote)}</div>` : ''}
+          <p class="subtitle" style="margin:0 0 6px">Climb past each city's target score. A live leaderboard with real players is coming later.</p>
           <div class="badge-grid mohalla-board" style="grid-template-columns:1fr;margin-bottom:10px">${rows}</div>
           <button id="mohalla-back-btn" class="btn-primary">${returnTo === 'menu' ? '← BACK TO 3D HUNT' : '← BACK TO HUB'}</button>
         </div>
@@ -2365,6 +2639,7 @@ export class UIController {
     const t = getStrings(storage.getLang());
     const outOfAmmo = s.loseReason === 'ammo';
     const timeUp = s.loseReason === 'time';
+    const woke = s.loseReason === 'woke';
     const isHunt = s.playStyle === 'hunt3d' || this.activeMode === 'hunt3d';
     const isNearMiss = s.mode === 'campaign' && s.remainingToWin > 0 && s.remainingToWin <= 4;
     const maxBites = s.maxBites ?? storage.getHuntBiteLimit();
@@ -2373,11 +2648,13 @@ export class UIController {
       <div class="screen-backdrop">
         <div class="card">
           <div class="game-badge badge-danger">
-            ${timeUp ? '⏰ TIME UP!' : outOfAmmo ? t.loseAmmoBadge : isHunt ? `🩸 BITTEN ${s.bitesTaken ?? maxBites}/${maxBites} TIMES!` : isNearMiss ? `SO CLOSE! ONLY ${s.remainingToWin} LEFT` : t.loseBitesBadge}
+            ${woke ? '😳 GRANDPA WOKE UP!' : timeUp ? '⏰ TIME UP!' : outOfAmmo ? t.loseAmmoBadge : isHunt ? `🩸 BITTEN ${s.bitesTaken ?? maxBites}/${maxBites} TIMES!` : isNearMiss ? `SO CLOSE! ONLY ${s.remainingToWin} LEFT` : t.loseBitesBadge}
           </div>
-          <h2>${timeUp ? 'Mission Time Ran Out!' : outOfAmmo ? t.loseAmmoTitle : isHunt ? 'Too Many Mosquito Bites!' : t.loseBitesTitle}</h2>
+          <h2>${woke ? 'Too Much Noise, Chhotu!' : timeUp ? 'Mission Time Ran Out!' : outOfAmmo ? t.loseAmmoTitle : isHunt ? 'Too Many Mosquito Bites!' : t.loseBitesTitle}</h2>
           <p class="subtitle">
-            ${timeUp
+            ${woke
+        ? `Missed shots thud into the wall and bites make Grandpa stir. Wait for a clean shot and let the room go quiet.`
+        : timeUp
         ? `Clock hit 0 with <strong>${s.remainingToWin}</strong> target${s.remainingToWin === 1 ? '' : 's'} left! Grab ⏱️ +12s pickups!`
         : outOfAmmo
           ? `You used all bullets with <strong>${s.remainingToWin}</strong> left! Aim carefully.`

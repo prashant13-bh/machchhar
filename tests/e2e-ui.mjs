@@ -147,6 +147,18 @@ async function main() {
     const loaderSeen = await evalJs(cdp, `Boolean(document.getElementById('app-loader'))`);
     assert.equal(loaderSeen, true, 'Boot loader #app-loader should be present on initial paint');
 
+    // 1b. Brand-new player: first-run splash -> straight into Night 1 with coach hints -> back to hub
+    await waitForEl(cdp, 'first-play-btn', 8000);
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('open-app-sleeper'))`), false, 'new players skip the 3-game hub');
+    await evalJs(cdp, `document.getElementById('first-play-btn').click()`);
+    await waitForEl(cdp, 'hud-pause-btn');
+    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hud-noise'))`), true, 'sleep meter visible in Night 1');
+    await evalJs(cdp, `document.getElementById('hud-pause-btn').click()`);
+    await waitForEl(cdp, 'pause-menu-btn');
+    await evalJs(cdp, `document.getElementById('pause-menu-btn').click()`);
+    await waitForEl(cdp, 'back-hub-btn');
+    await evalJs(cdp, `document.getElementById('back-hub-btn').click()`);
+
     // Wait for loader dismissal & 2-App Launcher hydration
     for (let i = 0; i < 30; i++) {
       const hubExists = await evalJs(cdp, `Boolean(document.getElementById('open-app-sleeper'))`);
@@ -472,7 +484,7 @@ async function main() {
     await waitForEl(cdp, 'open-app-sleeper');
 
     // 6. Verify Desktop (1280x800) wide theater layout, interactive shortcut buttons & light theme
-    await evalJs(cdp, `localStorage.clear()`);
+    await evalJs(cdp, `localStorage.clear(); localStorage.setItem('sleep_swatter_save_v2', JSON.stringify({ onboardingDone: true }))`);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 800,

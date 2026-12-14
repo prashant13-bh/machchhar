@@ -3,6 +3,7 @@ package com.mct.machchhar
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -28,10 +29,11 @@ class MainActivity : BridgeActivity() {
         const val KEY_HAPTICS = "haptics_enabled"
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "SourceLockedOrientationActivity")
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveMode()
@@ -163,6 +165,18 @@ class MainActivity : BridgeActivity() {
                     putExtra(Intent.EXTRA_TEXT, shareText)
                 }
                 startActivity(Intent.createChooser(intent, "Share your Night Score"))
+            }
+        }
+
+        @JavascriptInterface
+        fun setOrientationMode(mode: String) {
+            runOnUiThread {
+                requestedOrientation = when (mode) {
+                    "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                applyImmersiveMode()
             }
         }
 

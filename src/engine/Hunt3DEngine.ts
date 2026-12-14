@@ -1545,7 +1545,7 @@ export class Hunt3DEngine {
   }
 
   private emitHud(nearestBug: HuntBug | null = null, nearestDist = 0): void {
-    const cityLabel = this.level.huntZone === 'city' ? `${storage.getCity()} OSM` : 'Pochinki Compound';
+    const cityLabel = this.level.huntZone === 'city' ? `${storage.getCity()} OSM` : 'Dadaji\'s Haveli';
     const yawDeg = ((Math.round((-this.yaw * 180) / Math.PI) % 360) + 360) % 360;
     this.callbacks.onHudUpdate({
       mode: this.mode,

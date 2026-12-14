@@ -13,9 +13,13 @@ import { nativeBridge } from '../services/NativeBridge';
 import { storage, type AchievementDef, type DdaModifiers } from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
 import {
+  LAYOUT,
+  NOISE_MAX,
+  RIFLE_MUZZLE_DIST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type BulletTracer,
+  type CoinTarget,
   type FloatingPowerUp,
   type FloatingText,
   type GeckoHelper,
@@ -40,6 +44,10 @@ import {
   type RankGrade,
 } from './GameRules';
 import { CartoonRenderer } from './Renderer';
+import { Coach } from './Coach';
+import { Camera2D } from '../core/Camera2D';
+import { GameLoop } from '../core/GameLoop';
+import { Pool } from '../core/Pool';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'level_clear' | 'game_over';
 
@@ -47,6 +55,8 @@ export interface StartRunOptions {
   scoreMultiplier?: number;
   starterPowerUp?: PowerUpKind;
   extraHeart?: boolean;
+  /** First-run night: show coach hints and soften noise. */
+  tutorial?: boolean;
 }
 
 export interface RunSummary {
@@ -66,7 +76,7 @@ export interface RunSummary {
   totalBullets?: number;
   bitesTaken?: number;
   maxBites?: number;
-  loseReason?: 'bites' | 'ammo' | 'time';
+  loseReason?: 'bites' | 'ammo' | 'time' | 'woke';
   coinsEarned: number;
   revivedUsed: boolean;
 }
@@ -93,6 +103,18 @@ export class GameEngine {
   private dda: DdaModifiers = storage.computeDdaModifiers(1);
 
   private rafId = 0;
+  /** Fixed 60 Hz simulation + hit-stop (core/GameLoop). */
+  private readonly gameLoop = new GameLoop(
+    { fixedUpdate: (dt) => this.tick(dt), render: () => this.renderFrame() },
+    60,
+  );
+  /** Trauma-based screen shake (core/Camera2D). */
+  private readonly camera = new Camera2D({ maxOffset: 9, maxAngle: 0.022, decayPerSec: 1.9 });
+  private readonly particlePool = new Pool<Particle>(
+    () => ({ x: 0, y: 0, vx: 0, vy: 0, size: 0, color: '', lifeMs: 0, maxLifeMs: 0 }),
+    undefined,
+    64,
+  );
   private suspended = false;
   private activePointerId: number | null = null;
   private lastFrameAt = 0;
@@ -125,6 +147,15 @@ export class GameEngine {
   private consecutiveMisses = 0;
   private reloadMs = 0;
 
+  // Silent-sniper systems: Grandpa's wake meter + shootable ammo coins
+  private noise = 0;
+  private noiseQuietMs = 0;
+  private noiseWarned = 0;
+  private coins: CoinTarget[] = [];
+  private coinSpawnMs = 4000;
+  private outOfAmmoMs = 0;
+  private coach = new Coach(false);
+
   private spawnTimerMs = 0;
   private midWaveTriggered = false;
   private bossSpawned = false;
@@ -149,7 +180,7 @@ export class GameEngine {
   private gecko: GeckoHelper = {
     active: false,
     x: 80,
-    y: 265,
+    y: 170,
     dir: 1,
     speed: 54,
     snackCooldownMs: 3200,
@@ -177,15 +208,15 @@ export class GameEngine {
     moodTimerMs: 0,
     shakeTimerMs: 0,
     breathPhase: 0,
-    targetX: 210,
-    targetY: 562,
-    gunPivotX: 236,
-    gunPivotY: 622,
+    targetX: LAYOUT.grandpa.x,
+    targetY: LAYOUT.grandpa.y,
+    gunPivotX: LAYOUT.gunPivot.x,
+    gunPivotY: LAYOUT.gunPivot.y,
     gunAngle: -Math.PI / 2.2,
-    aimX: 240,
-    aimY: 260,
-    rayEndX: 240,
-    rayEndY: 60,
+    aimX: 480,
+    aimY: 180,
+    rayEndX: 480,
+    rayEndY: 40,
     isAiming: false,
     aimLockedOn: false,
     recoilTimerMs: 0,
@@ -320,6 +351,9 @@ export class GameEngine {
     this.sleeper.mood = 'sleeping';
     this.sleeper.moodTimerMs = 0;
     this.mosquitoes = [];
+    this.noise = 0;
+    this.noiseWarned = 0;
+    this.outOfAmmoMs = 0;
     this.bulletsRemaining = Math.max(this.bulletsRemaining, 10);
     this.totalBullets = Math.max(this.totalBullets, this.bulletsRemaining);
     this.ammo = Math.min(CLIP_SIZE, this.bulletsRemaining);
@@ -352,6 +386,19 @@ export class GameEngine {
     this.bulletsRemaining = this.totalBullets;
     this.ammo = Math.min(CLIP_SIZE, this.bulletsRemaining);
     this.reloadMs = 0;
+    this.noise = 0;
+    this.noiseQuietMs = 0;
+    this.noiseWarned = 0;
+    this.camera.reset();
+    this.gameLoop.reset();
+    this.coach = new Coach(Boolean(options?.tutorial));
+    this.coach.stepChanged.connect((step) => {
+      telemetry.log('tutorial_step', { step });
+      if (step === 'coin') this.spawnTutorialCoin();
+    });
+    this.coins = [];
+    this.coinSpawnMs = 3500;
+    this.outOfAmmoMs = 0;
     this.spawnTimerMs = 220;
     this.midWaveTriggered = false;
     this.bossSpawned = false;
@@ -386,7 +433,7 @@ export class GameEngine {
     this.gecko = {
       active: this.level.mechanic === 'gecko',
       x: 80,
-      y: 265,
+      y: LAYOUT.gecko.y,
       dir: 1,
       speed: 54,
       snackCooldownMs: 3200,
@@ -402,11 +449,14 @@ export class GameEngine {
     this.sleeper.shakeTimerMs = 0;
     this.sleeper.isAiming = true;
     this.sleeper.aimLockedOn = false;
-    this.sleeper.aimX = this.sleeper.gunPivotX;
-    this.sleeper.aimY = 240;
-    this.sleeper.rayEndX = this.sleeper.gunPivotX;
-    this.sleeper.rayEndY = 60;
-    this.sleeper.gunAngle = -Math.PI / 2;
+    // Chhotu starts aiming into the middle of the room, not straight up through his own face.
+    const startAimX = WORLD_WIDTH / 2;
+    const startAimY = 170;
+    this.sleeper.gunAngle = Math.atan2(startAimY - this.sleeper.gunPivotY, startAimX - this.sleeper.gunPivotX);
+    this.sleeper.aimX = startAimX;
+    this.sleeper.aimY = startAimY;
+    this.sleeper.rayEndX = startAimX;
+    this.sleeper.rayEndY = startAimY;
     this.sleeper.recoilTimerMs = 0;
     this.sleeper.muzzleFlashMs = 0;
     this.sleeper.speechBubble = null;
@@ -469,7 +519,7 @@ export class GameEngine {
       this.phase !== 'playing' ||
       this.racketMs > 0 ||
       this.reloadMs > 0 ||
-      this.ammo >= CLIP_SIZE
+      this.ammo >= Math.min(CLIP_SIZE, this.bulletsRemaining)
     ) {
       return;
     }
@@ -512,6 +562,7 @@ export class GameEngine {
     this.sleeper.isAiming = true;
     this.sleeper.gunAngle = angle;
     this.refreshAimLock();
+    this.coach.onAim();
   }
 
   private computeRayRoomEnd(startX: number, startY: number, angle: number): { x: number; y: number } {
@@ -582,7 +633,7 @@ export class GameEngine {
       return;
     }
 
-    const muzzleDist = 52;
+    const muzzleDist = RIFLE_MUZZLE_DIST;
     const muzzleX = this.sleeper.gunPivotX + Math.cos(this.sleeper.gunAngle) * muzzleDist;
     const muzzleY = this.sleeper.gunPivotY + Math.sin(this.sleeper.gunAngle) * muzzleDist;
     const roomEnd = this.computeRayRoomEnd(muzzleX, muzzleY, this.sleeper.gunAngle);
@@ -690,6 +741,18 @@ export class GameEngine {
   private fireShot(cursorX: number, cursorY: number, rayEndX: number, rayEndY: number): void {
     const isZap = this.racketMs > 0;
 
+    // Truly limited bullets: with an empty rifle Chhotu can still grab a coin by tapping it.
+    if (!isZap && this.bulletsRemaining <= 0) {
+      const grabbed = this.coins.findIndex((c) => Math.hypot(c.x - cursorX, c.y - cursorY) <= c.radius + 16);
+      if (grabbed >= 0) {
+        this.collectCoin(grabbed, true);
+      } else {
+        audioEngine.playReloadClick(false);
+        this.addFloatingText(this.sleeper.gunPivotX - 60, this.sleeper.gunPivotY - 48, 'NO BULLETS! TAP A COIN', '#fbbf24', 0.95);
+      }
+      return;
+    }
+
     // 6-shot reload gate (bypassed when Zap Ammo is active!)
     if (!isZap && this.reloadMs > 0) {
       audioEngine.playReloadClick(false);
@@ -700,14 +763,15 @@ export class GameEngine {
     if (!isZap) {
       this.bulletsRemaining = Math.max(0, this.bulletsRemaining - 1);
       this.ammo = Math.max(0, this.ammo - 1);
-      if (this.ammo <= 0) {
+      this.coach.onShot();
+      if (this.ammo <= 0 && this.bulletsRemaining > 0) {
         this.reloadMs = RELOAD_DURATION_MS;
         audioEngine.playReloadClick(false);
         this.addFloatingText(this.sleeper.gunPivotX, this.sleeper.gunPivotY - 26, '🔄 RELOADING...', '#38bdf8', 0.95);
       }
     }
 
-    const muzzleDist = 52;
+    const muzzleDist = RIFLE_MUZZLE_DIST;
     const muzzleX = this.sleeper.gunPivotX + Math.cos(this.sleeper.gunAngle) * muzzleDist;
     const muzzleY = this.sleeper.gunPivotY + Math.sin(this.sleeper.gunAngle) * muzzleDist;
     const roomEnd = this.computeRayRoomEnd(muzzleX, muzzleY, this.sleeper.gunAngle);
@@ -727,6 +791,18 @@ export class GameEngine {
     });
 
     const skinId = storage.getData().equippedSkin;
+    // 0. Ammo coins along the aim ray (quiet clink, refunds bullets)
+    for (let i = this.coins.length - 1; i >= 0; i--) {
+      const c = this.coins[i];
+      if (this.distPointToSegment(c.x, c.y, muzzleX, muzzleY, roomEnd.x, roomEnd.y) <= c.radius + 4) {
+        this.tracers.push({ x1: muzzleX, y1: muzzleY, x2: c.x, y2: c.y, lifeMs: 130, maxLifeMs: 130, isZap, skinId });
+        audioEngine.playSilencedShot(0);
+        this.addNoise(1);
+        this.collectCoin(i, false);
+        return;
+      }
+    }
+
     // 1. Check floating power-ups along the tight aim ray
     for (let i = this.powerUps.length - 1; i >= 0; i--) {
       const p = this.powerUps[i];
@@ -742,7 +818,7 @@ export class GameEngine {
           isZap,
           skinId,
         });
-        audioEngine.playGunshot(true, this.combo, isZap);
+        audioEngine.playSilencedShot(0);
         this.collectPowerUp(i);
         return;
       }
@@ -840,8 +916,9 @@ export class GameEngine {
         if (line) this.sleeper.speechBubble = { text: line, lifeMs: 1200 };
       }
 
+      this.addNoise(killedAny ? 3 : 4);
+      audioEngine.playSilencedShot(killedAny ? this.combo : 0);
       if (killedAny) {
-        audioEngine.playGunshot(true, this.combo, isZap);
         if (killedSinger) audioEngine.playSingerStopScratch();
         if (killedBoss || (this.combo >= 6 && this.combo % 6 === 0)) {
           const yeLe = audioEngine.playMeme('memeYeLe', killedBoss, 8500, this.getProgressRatio(), this.consecutiveMisses);
@@ -862,6 +939,7 @@ export class GameEngine {
       this.gecko.scaredTimerMs = 3000;
       this.tracers.push({ x1: muzzleX, y1: muzzleY, x2: this.gecko.x, y2: this.gecko.y, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
       audioEngine.playMissVoice(true, 1, 3);
+      this.addNoise(8);
       this.sleeper.speechBubble = { text: t.geckoSpeechText, lifeMs: 1400 };
       this.addFloatingText(this.gecko.x, this.gecko.y - 24, t.geckoFriendlyFireText, '#fb7185', 1.05);
       this.emitHud();
@@ -870,6 +948,7 @@ export class GameEngine {
 
     // 2c. Interactive Bedroom Props (Fan / Alarm Clock / Lamp Easter Eggs)
     if (this.tryTriggerInteractiveProp(cursorX, cursorY, muzzleX, muzzleY, roomEnd.x, roomEnd.y, isZap, skinId)) {
+      this.addNoise(4);
       this.emitHud();
       return;
     }
@@ -887,7 +966,10 @@ export class GameEngine {
       isZap,
       skinId,
     });
-    audioEngine.playGunshot(false, 0, isZap);
+    // A missed silenced round still thuds into the wall: the loudest thing Chhotu can do.
+    audioEngine.playSilencedShot(0);
+    audioEngine.playWallThud();
+    this.addNoise(8);
     const missBubble = audioEngine.playMissVoice(this.level.id >= 2, this.getProgressRatio(), this.consecutiveMisses);
     if (missBubble) {
       this.sleeper.speechBubble = { text: missBubble, lifeMs: 1250 };
@@ -945,6 +1027,10 @@ export class GameEngine {
     this.maxCombo = Math.max(this.maxCombo, this.combo);
 
     const clutch = isClutchSave(m.state, m.x, m.y, this.sleeper.targetX, this.sleeper.targetY);
+    // Impact feel: brief freeze-frame + camera kick scaled to the target's weight.
+    const heavy = m.kind === 'boss' ? 2 : m.kind === 'tank' || m.kind === 'guard' || clutch ? 1 : 0;
+    this.gameLoop.hitStop(heavy === 2 ? 140 : heavy === 1 ? 65 : 38);
+    this.camera.addTrauma(heavy === 2 ? 0.75 : heavy === 1 ? 0.3 : 0.14);
     const comboMult = computeComboMultiplier(this.combo);
     const earned = m.points * comboMult * this.scoreMultiplier + (clutch ? CLUTCH_SAVE_BONUS : 0);
     this.score += earned;
@@ -1039,7 +1125,7 @@ export class GameEngine {
 
     const dropChance = Math.max(0.08, this.level.powerUpChance + this.dda.powerUpBonus);
     if (Math.random() < dropChance && this.powerUps.length < 2) {
-      this.spawnPowerUp(m.x, Math.min(m.y, 410));
+      this.spawnPowerUp(m.x, Math.min(m.y, LAYOUT.fly.bottom - 10));
     }
 
     if (this.mode === 'endless' && this.kills % 10 === 0) {
@@ -1073,10 +1159,13 @@ export class GameEngine {
   }
 
   private hurtSleeper(): void {
+    this.addNoise(18);
+    if (this.phase !== 'playing') return;
     this.sleeper.hearts = Math.max(0, this.sleeper.hearts - 1);
     this.sleeper.mood = 'bitten';
     this.sleeper.moodTimerMs = 1100;
     this.sleeper.shakeTimerMs = 320;
+    this.camera.addTrauma(0.55);
     this.screenFlashMs = 260;
     this.screenFlashColor = '#ff4d6d';
     this.combo = 0;
@@ -1098,7 +1187,7 @@ export class GameEngine {
   }
 
   private checkLevelCompletion(): void {
-    if (this.mode !== 'campaign') return;
+    if (this.mode !== 'campaign' || this.phase !== 'playing') return;
     const bossAlive = this.mosquitoes.some((m) => m.kind === 'boss');
     if (this.kills >= this.level.targetKills && (!this.level.isBossLevel || (this.bossSpawned && !bossAlive))) {
       this.triggerLevelClear();
@@ -1106,6 +1195,10 @@ export class GameEngine {
   }
 
   private triggerLevelClear(): void {
+    if (this.coach.active || !storage.isOnboardingDone()) {
+      storage.markOnboardingDone();
+      telemetry.log('first_win', { levelId: this.level.id });
+    }
     this.phase = 'level_clear';
     this.pointerDownActive = false;
     this.keysHeld = { left: false, right: false };
@@ -1154,7 +1247,7 @@ export class GameEngine {
     });
   }
 
-  private triggerGameOver(loseReason: 'bites' | 'ammo' = 'bites'): void {
+  private triggerGameOver(loseReason: 'bites' | 'ammo' | 'woke' = 'bites'): void {
     this.phase = 'game_over';
     this.pointerDownActive = false;
     this.keysHeld = { left: false, right: false };
@@ -1201,12 +1294,18 @@ export class GameEngine {
       this.rafId = 0;
       return;
     }
-    const dtMs = Math.min(50, Math.max(0, now - this.lastFrameAt));
+    const frameMs = now - this.lastFrameAt;
     this.lastFrameAt = now;
-    const dtSec = dtMs / 1000;
+    this.gameLoop.advance(frameMs);
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  /** One fixed simulation step (Godot `_physics_process`). */
+  private tick(dtSec: number): void {
+    const dtMs = dtSec * 1000;
     this.elapsedSec += dtSec;
 
-    this.updateSleeperAndAmbience(dtMs, dtSec, now);
+    this.updateSleeperAndAmbience(dtMs, dtSec, performance.now());
 
     if (this.phase === 'playing') {
       if (this.keysHeld.left || this.keysHeld.right) {
@@ -1225,7 +1324,11 @@ export class GameEngine {
     } else {
       this.dangerLevel = 0;
     }
+    this.camera.update(dtSec, this.elapsedSec);
+  }
 
+  /** Draw once per display frame (Godot `_process` + `_draw`). */
+  private renderFrame(): void {
     const activeLevelId =
       this.mode === 'campaign' ? this.level.id : Math.max(1, Math.floor(this.kills / 10) + 1);
     const transform = this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, {
@@ -1236,6 +1339,8 @@ export class GameEngine {
       sleeper: this.sleeper,
       mosquitoes: this.mosquitoes,
       powerUps: this.powerUps,
+      coins: this.coins,
+      noisePct: this.noise / NOISE_MAX,
       impacts: this.impacts,
       tracers: this.tracers,
       casings: this.casings,
@@ -1252,14 +1357,16 @@ export class GameEngine {
       dangerLevel: this.dangerLevel,
       screenFlashMs: this.screenFlashMs,
       screenFlashColor: this.screenFlashColor,
+      camera: { x: this.camera.offsetX, y: this.camera.offsetY, angle: this.camera.angle },
+      coachText: this.phase === 'playing' ? this.coach.text : '',
     });
 
     this.viewScale = transform.scale;
     this.viewOffsetX = transform.offsetX;
     this.viewOffsetY = transform.offsetY;
 
-    this.rafId = requestAnimationFrame(this.loop);
-  };
+  }
+
 
   private updateSleeperAndAmbience(dtMs: number, dtSec: number, _nowMs: number): void {
     this.sleeper.breathPhase += dtSec * 2.1;
@@ -1344,7 +1451,10 @@ export class GameEngine {
       p.x += p.vx * dtSec;
       p.y += p.vy * dtSec;
       p.vy += 180 * dtSec;
-      if (p.lifeMs <= 0) this.particles.splice(i, 1);
+      if (p.lifeMs <= 0) {
+        this.particles.splice(i, 1);
+        this.particlePool.release(p);
+      }
     }
     for (let i = this.texts.length - 1; i >= 0; i--) {
       this.texts[i].lifeMs -= dtMs;
@@ -1365,10 +1475,16 @@ export class GameEngine {
     if (this.reloadMs > 0) {
       this.reloadMs = Math.max(0, this.reloadMs - dtMs);
       if (this.reloadMs === 0) {
-        this.ammo = CLIP_SIZE;
+        this.ammo = Math.min(CLIP_SIZE, this.bulletsRemaining);
         audioEngine.playReloadClick(true);
       }
     }
+
+    this.updateNoise(dtMs, dtSec);
+    this.coach.update(dtSec);
+    if (this.phase !== 'playing') return;
+    this.updateCoins(dtMs, dtSec);
+    if (this.phase !== 'playing') return;
 
     if (
       this.mode === 'campaign' &&
@@ -1415,7 +1531,7 @@ export class GameEngine {
     if (this.props.emergencyLightMs > 0) {
       this.props.emergencyLightMs = Math.max(0, this.props.emergencyLightMs - dtMs);
       if (this.props.emergencyLightMs === 0) {
-        this.addFloatingText(405, 415, '🔦 LIGHT TRIPPED!', '#fb7185', 0.95);
+        this.addFloatingText(LAYOUT.lamp.x - 10, LAYOUT.lamp.y - 30, '🔦 LIGHT TRIPPED!', '#fb7185', 0.95);
       }
     }
     this.props.fanAngle += dtSec * (this.props.fanTurboMs > 0 ? 18 : 2.2);
@@ -1445,10 +1561,12 @@ export class GameEngine {
         this.props.alarmFrenzyMs = Math.max(0, this.props.alarmFrenzyMs - dtMs);
       }
       if (this.props.alarmRingingMs > 0) {
+        this.addNoise(4.5 * dtSec);
         this.props.alarmRingingMs = Math.max(0, this.props.alarmRingingMs - dtMs);
         if (this.props.alarmRingingMs === 0) {
           this.props.alarmFrenzyMs = 3800;
           this.sleeper.shakeTimerMs = Math.max(this.sleeper.shakeTimerMs, 220);
+          this.camera.addTrauma(0.35);
           audioEngine.playMeme('memeKyaRe', true);
           this.addFloatingText(WORLD_WIDTH / 2, 160, '🚨 ALARM MISSED! SWARM FRENZY!', '#ff4d6d', 1.12);
         }
@@ -1458,7 +1576,7 @@ export class GameEngine {
           this.props.alarmCycleMs = 7000;
           this.props.alarmRingingMs = 3500;
           audioEngine.playArmorBonk();
-          this.addFloatingText(350, 442, '⏰ RINGING! SHOOT CLOCK!', '#ff4d6d', 1.05);
+          this.addFloatingText(LAYOUT.clock.x - 40, LAYOUT.clock.y - 50, '⏰ RINGING! SHOOT CLOCK!', '#ff4d6d', 1.05);
         }
       }
     }
@@ -1493,7 +1611,7 @@ export class GameEngine {
           this.gecko.x = 52;
           this.gecko.dir = 1;
         }
-        this.gecko.y = 265 + Math.sin(this.elapsedSec * 1.4) * 18;
+        this.gecko.y = LAYOUT.gecko.y + Math.sin(this.elapsedSec * 1.4) * 18;
         this.gecko.snackCooldownMs -= dtMs;
         if (this.gecko.snackCooldownMs <= 0) {
           const preyIdx = this.mosquitoes.findIndex(
@@ -1552,8 +1670,8 @@ export class GameEngine {
       if (m.kind === 'ninja' || m.kind === 'boss') hasFastOrBoss = true;
 
       if (this.props.fanTurboMs > 0 && m.kind !== 'boss' && m.kind !== 'guard') {
-        m.y = Math.max(70, m.y - 78 * dtSec);
-        if (m.state === 'diving' && m.y < 360) m.state = 'flying';
+        m.y = Math.max(LAYOUT.fly.top + 20, m.y - 78 * dtSec);
+        if (m.state === 'diving' && m.y < LAYOUT.fly.bottom - 50) m.state = 'flying';
       }
 
       // Real DJ Sonic Bass Jam mechanic on Nights 3, 9, and 10
@@ -1579,6 +1697,8 @@ export class GameEngine {
             fromBass: true,
           });
           this.sleeper.shakeTimerMs = Math.max(this.sleeper.shakeTimerMs, 140);
+          this.camera.addTrauma(0.22);
+          this.addNoise(6);
           let enraged = 0;
           for (const ally of this.mosquitoes) {
             if (ally.id !== m.id && ally.state === 'flying' && ally.kind !== 'boss' && ally.kind !== 'guard' && !ally.isDecoy && enraged < 2) {
@@ -1625,7 +1745,7 @@ export class GameEngine {
       ) {
         m.dodgeCooldownMs = 1900;
         m.targetX = 55 + Math.random() * (WORLD_WIDTH - 110);
-        m.targetY = 100 + Math.random() * 250;
+        m.targetY = LAYOUT.fly.top + 30 + Math.random() * 180;
         m.x += (Math.random() < 0.5 ? -1 : 1) * 44;
         m.x = Math.max(36, Math.min(WORLD_WIDTH - 36, m.x));
         const aayein = audioEngine.playMeme('memeAayein', false, 1800);
@@ -1649,7 +1769,7 @@ export class GameEngine {
             }
           } else {
             m.targetX = 48 + Math.random() * (WORLD_WIDTH - 96);
-            m.targetY = 120 + Math.random() * 340;
+            m.targetY = LAYOUT.fly.top + 40 + Math.random() * 210;
             m.stateTimer = 1400 + Math.random() * 1400;
           }
         } else {
@@ -1679,7 +1799,7 @@ export class GameEngine {
           if (m.kind === 'boss') {
             m.state = 'flying';
             m.targetX = WORLD_WIDTH / 2;
-            m.targetY = 200;
+            m.targetY = 140;
             m.stateTimer = 2200;
           } else {
             this.mosquitoes.splice(i, 1);
@@ -1695,7 +1815,7 @@ export class GameEngine {
 
       if (m.isDecoy) continue;
       const distToSleeper = Math.hypot(m.x - this.sleeper.targetX, m.y - this.sleeper.targetY);
-      const prox = Math.max(0, 1 - distToSleeper / 480);
+      const prox = Math.max(0, 1 - distToSleeper / 560);
       closestProximity = Math.max(closestProximity, prox);
       if (m.state === 'diving') {
         divingDanger = Math.max(divingDanger, Math.max(0, 1 - distToSleeper / 260));
@@ -1747,14 +1867,14 @@ export class GameEngine {
     isZap: boolean,
     skinId: ReturnType<typeof storage.getData>['equippedSkin']
   ): boolean {
-    if (Math.hypot(cx - 240, cy - 26) <= 38 || this.pointHitsCircle(240, 26, 22, mx, my, rx, ry)) {
+    if (Math.hypot(cx - LAYOUT.fan.x, cy - LAYOUT.fan.y) <= 38 || this.pointHitsCircle(LAYOUT.fan.x, LAYOUT.fan.y, 22, mx, my, rx, ry)) {
       this.props.fanTurboMs = 5000;
       this.tracers.push({ x1: mx, y1: my, x2: 240, y2: 26, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
       audioEngine.playPowerUp('coil');
-      this.addFloatingText(240, 74, '🌀 HAWA KHAA! TURBO FAN!', '#38bdf8', 1.1);
+      this.addFloatingText(LAYOUT.fan.x, 74, '🌀 HAWA KHAA! TURBO FAN!', '#38bdf8', 1.1);
       return true;
     }
-    if (Math.hypot(cx - 392, cy - 496) <= 28) {
+    if (Math.hypot(cx - LAYOUT.clock.x, cy - LAYOUT.clock.y) <= 28) {
       this.tracers.push({ x1: mx, y1: my, x2: 392, y2: 496, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
       if (this.props.alarmRingingMs > 0 || this.props.alarmCooldownMs <= 0) {
         const wasRinging = this.props.alarmRingingMs > 0;
@@ -1769,26 +1889,26 @@ export class GameEngine {
         }
         audioEngine.playPowerUp('racket');
         this.addFloatingText(
-          350,
-          455,
+          LAYOUT.clock.x - 40,
+          LAYOUT.clock.y - 50,
           wasRinging ? '⏰ SNOOZE FREEZE! 2.4s!' : '⏰ SNOOZE! SWARM STUNNED!',
           '#ffd166',
           1.05
         );
       } else {
-        this.addFloatingText(350, 455, '⏰ CLOCK RECHARGING!', '#94a3b8', 0.9);
+        this.addFloatingText(LAYOUT.clock.x - 40, LAYOUT.clock.y - 40, '⏰ CLOCK RECHARGING!', '#94a3b8', 0.9);
       }
       return true;
     }
-    if (Math.hypot(cx - 418, cy - 454) <= 26) {
+    if (Math.hypot(cx - LAYOUT.lamp.x, cy - LAYOUT.lamp.y) <= 26) {
       this.tracers.push({ x1: mx, y1: my, x2: 418, y2: 454, lifeMs: 120, maxLifeMs: 120, isZap, skinId });
       audioEngine.playUiClick();
       if (this.level.mechanic === 'flashlight') {
         this.props.emergencyLightMs = 4500;
-        this.addFloatingText(395, 415, '💡 EMERGENCY LIGHT 4.5s!', '#fde047', 0.95);
+        this.addFloatingText(LAYOUT.lamp.x - 20, LAYOUT.lamp.y - 36, '💡 EMERGENCY LIGHT 4.5s!', '#fde047', 0.95);
       } else {
         this.props.lampOff = !this.props.lampOff;
-        this.addFloatingText(405, 415, this.props.lampOff ? '💡 LAMP OFF!' : '💡 LAMP ON!', '#fde047', 0.95);
+        this.addFloatingText(LAYOUT.lamp.x - 10, LAYOUT.lamp.y - 36, this.props.lampOff ? '💡 LAMP OFF!' : '💡 LAMP ON!', '#fde047', 0.95);
       }
       return true;
     }
@@ -1799,7 +1919,7 @@ export class GameEngine {
     if (boss.hp <= 5 && !this.emperorPhase2Triggered) {
       this.emperorPhase2Triggered = true;
       boss.x = boss.x < WORLD_WIDTH / 2 ? WORLD_WIDTH - 95 : 95;
-      boss.y = 190;
+      boss.y = 130;
       this.spawnBossGuards(boss.id, 1);
       this.spawnMosquito('splitter');
       if (this.racketMs <= 0) {
@@ -1829,7 +1949,7 @@ export class GameEngine {
     for (const dx of [-24, 24]) {
       const m = this.spawnMosquito('mini');
       m.x = Math.max(36, Math.min(WORLD_WIDTH - 36, x + dx));
-      m.y = Math.max(70, y);
+      m.y = Math.max(LAYOUT.fly.top + 20, y);
     }
   }
 
@@ -1839,13 +1959,13 @@ export class GameEngine {
     let y = 0;
     if (edge < 0.4) {
       x = -24;
-      y = 90 + Math.random() * 320;
+      y = LAYOUT.fly.top + 30 + Math.random() * 200;
     } else if (edge < 0.8) {
       x = WORLD_WIDTH + 24;
-      y = 90 + Math.random() * 320;
+      y = LAYOUT.fly.top + 30 + Math.random() * 200;
     } else {
       x = 40 + Math.random() * (WORLD_WIDTH - 80);
-      y = 55;
+      y = LAYOUT.fly.top;
     }
 
     const sm = this.level.speedMultiplier * this.dda.speedScale;
@@ -1905,7 +2025,7 @@ export class GameEngine {
       flashTimer: 0,
       points: s.points,
       targetX: 70 + Math.random() * (WORLD_WIDTH - 140),
-      targetY: 140 + Math.random() * 260,
+      targetY: LAYOUT.fly.top + 50 + Math.random() * 180,
       songIndex,
       dodgeCooldownMs: 600,
     };
@@ -1936,7 +2056,7 @@ export class GameEngine {
       id: this.nextId++,
       kind,
       x: Math.max(48, Math.min(WORLD_WIDTH - 48, x)),
-      y: Math.max(120, Math.min(390, y)),
+      y: Math.max(LAYOUT.fly.top + 50, Math.min(LAYOUT.fly.bottom - 10, y)),
       vx: (Math.random() < 0.5 ? -1 : 1) * 42,
       vy: (Math.random() - 0.5) * 20,
       bobPhase: Math.random() * Math.PI * 2,
@@ -1948,20 +2068,21 @@ export class GameEngine {
   private spawnSplatParticles(x: number, y: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
       if (this.particles.length >= 60) {
-        this.particles.shift();
+        const oldest = this.particles.shift();
+        if (oldest) this.particlePool.release(oldest);
       }
       const a = Math.random() * Math.PI * 2;
       const spd = 60 + Math.random() * 170;
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - 40,
-        size: 3 + Math.random() * 4,
-        color,
-        lifeMs: 420 + Math.random() * 200,
-        maxLifeMs: 620,
-      });
+      const p = this.particlePool.acquire();
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(a) * spd;
+      p.vy = Math.sin(a) * spd - 40;
+      p.size = 3 + Math.random() * 4;
+      p.color = color;
+      p.lifeMs = 420 + Math.random() * 200;
+      p.maxLifeMs = 620;
+      this.particles.push(p);
     }
   }
 
@@ -2009,6 +2130,132 @@ export class GameEngine {
     return t.nightTwists[this.level.id] ?? this.level.twistLabel;
   }
 
+  /** Adds room noise. Sleep Coil halves it. Grandpa wakes at NOISE_MAX. */
+  private addNoise(amount: number): void {
+    if (this.phase !== 'playing' || amount <= 0) return;
+    const scaled = this.coilMs > 0 || this.coach.active ? amount * 0.5 : amount;
+    this.noise = Math.min(NOISE_MAX, this.noise + scaled);
+    this.noiseQuietMs = 0;
+    if (this.noise >= NOISE_MAX) {
+      this.addFloatingText(this.sleeper.targetX, this.sleeper.targetY - 70, 'GRANDPA WOKE UP!', '#ff4d6d', 1.25);
+      this.triggerGameOver('woke');
+    }
+  }
+
+  private updateNoise(dtMs: number, dtSec: number): void {
+    this.noiseQuietMs += dtMs;
+    // The room settles once Chhotu stays quiet for a moment.
+    if (this.noiseQuietMs > 900 && this.noise > 0) {
+      this.noise = Math.max(0, this.noise - 7 * dtSec);
+    }
+    const pct = this.noise / NOISE_MAX;
+    if (pct >= 0.55 && this.sleeper.mood === 'sleeping') {
+      this.sleeper.mood = 'annoyed';
+      this.sleeper.moodTimerMs = 700;
+    }
+    if (pct >= 0.55 && this.noiseWarned < 1) {
+      this.noiseWarned = 1;
+      this.sleeper.speechBubble = { text: 'Hmm... kaun hai?', lifeMs: 1300 };
+    } else if (pct >= 0.85 && this.noiseWarned < 2) {
+      this.noiseWarned = 2;
+      this.sleeper.speechBubble = { text: 'Chhotu...?!', lifeMs: 1300 };
+      this.addFloatingText(WORLD_WIDTH / 2, 200, 'SHHH! GRANDPA IS WAKING!', '#fb923c', 1.15);
+      nativeBridge.haptic('hurt');
+    } else if (pct < 0.4 && this.noiseWarned > 0) {
+      this.noiseWarned = 0;
+    }
+  }
+
+  private spawnCoin(forceGold = false): void {
+    const fromLeft = Math.random() < 0.5;
+    const gold = forceGold || Math.random() < 0.28;
+    const lifeMs = gold ? 5200 : 6500;
+    this.coins.push({
+      id: this.nextId++,
+      kind: gold ? 'gold' : 'silver',
+      x: fromLeft ? -16 : WORLD_WIDTH + 16,
+      y: LAYOUT.fly.top + 40 + Math.random() * 190,
+      vx: (fromLeft ? 1 : -1) * (gold ? 78 : 58),
+      vy: 0,
+      bobPhase: Math.random() * Math.PI * 2,
+      radius: gold ? 13 : 15,
+      lifeMs,
+      maxLifeMs: lifeMs,
+    });
+  }
+
+  /** Slow, central coin so the first-run player can't miss the lesson. */
+  private spawnTutorialCoin(): void {
+    this.spawnCoin(false);
+    const c = this.coins[this.coins.length - 1];
+    c.y = 190;
+    c.vx *= 0.4;
+    c.lifeMs = 12000;
+    c.maxLifeMs = 12000;
+  }
+
+  private updateCoins(dtMs: number, dtSec: number): void {
+    if (this.coach.step === 'coin' && this.coins.length === 0) this.spawnTutorialCoin();
+    const lowAmmo = this.bulletsRemaining <= 4;
+    this.coinSpawnMs -= dtMs;
+    if (this.coinSpawnMs <= 0 && this.coins.length < 3) {
+      this.spawnCoin();
+      // Low on bullets? Coins come faster so a careful player is never stranded.
+      this.coinSpawnMs = lowAmmo ? 2200 : 6500 + Math.random() * 3500;
+    }
+
+    for (let i = this.coins.length - 1; i >= 0; i--) {
+      const c = this.coins[i];
+      c.bobPhase += dtSec * 4;
+      c.x += c.vx * dtSec;
+      c.y += Math.sin(c.bobPhase) * 18 * dtSec;
+      c.lifeMs -= dtMs;
+      if (c.lifeMs <= 0 || c.x < -30 || c.x > WORLD_WIDTH + 30) {
+        this.coins.splice(i, 1);
+      }
+    }
+
+    // Empty rifle: guarantee a grabbable coin, then lose if none is grabbed in time.
+    if (this.racketMs <= 0 && this.bulletsRemaining <= 0) {
+      if (this.coins.length === 0) {
+        this.spawnCoin(true);
+        const c = this.coins[this.coins.length - 1];
+        c.vx *= 0.55;
+      }
+      this.outOfAmmoMs += dtMs;
+      if (this.outOfAmmoMs >= 9000) {
+        this.triggerGameOver('ammo');
+      }
+    } else {
+      this.outOfAmmoMs = 0;
+    }
+  }
+
+  private collectCoin(index: number, grabbedByHand: boolean): void {
+    const c = this.coins[index];
+    this.coins.splice(index, 1);
+    const bullets = c.kind === 'gold' ? 3 : 2;
+    this.bulletsRemaining += bullets;
+    this.totalBullets += bullets;
+    if (this.reloadMs <= 0 && this.ammo < CLIP_SIZE) {
+      this.ammo = Math.min(CLIP_SIZE, this.ammo + bullets);
+    }
+    if (c.kind === 'gold') storage.addCoins(2);
+    this.outOfAmmoMs = 0;
+    this.coach.onCoin();
+    audioEngine.playCoinClink(c.kind === 'gold');
+    nativeBridge.haptic('ui');
+    this.spawnSplatParticles(c.x, c.y, c.kind === 'gold' ? '#fde047' : '#e2e8f0', 10);
+    this.addFloatingText(
+      c.x,
+      c.y - 16,
+      `${grabbedByHand ? 'GRABBED! ' : ''}+${bullets} BULLETS${c.kind === 'gold' ? ' +2 🪙' : ''}`,
+      c.kind === 'gold' ? '#fde047' : '#e2e8f0',
+      1.05
+    );
+    this.emitHud();
+  }
+
   private emitHud(): void {
     const boss = this.mosquitoes.find((m) => m.kind === 'boss');
     const t = getStrings(storage.getLang());
@@ -2033,6 +2280,7 @@ export class GameEngine {
       coilMs: this.coilMs,
       scoreMultiplier: this.scoreMultiplier,
       mechanicHint: this.getMechanicHint(),
+      noisePct: Math.round((this.noise / NOISE_MAX) * 100),
     });
   }
 }

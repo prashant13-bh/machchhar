@@ -1,8 +1,56 @@
 import type { MosquitoKind, PowerUpKind } from '../config/levels';
 import type { BlasterSkinId } from '../config/profile';
 
-export const WORLD_WIDTH = 480;
-export const WORLD_HEIGHT = 800;
+/** Landscape bedroom (16:9). The whole app runs in landscape. */
+export const WORLD_WIDTH = 960;
+export const WORLD_HEIGHT = 540;
+
+/**
+ * Named anchors for the landscape room. Furniture art was authored in the old portrait room,
+ * so each group is drawn with a translate offset; engine hit-tests use the same anchors.
+ */
+export const LAYOUT = {
+  /** Top of the floor plane (portrait floor 590 + bed dy, so furniture stands on it). */
+  floorY: 358,
+  /** Bed + Grandpa + nightstand/lamp/clock group (portrait-authored coordinates + offset). */
+  bed: { dx: 220, dy: -232 },
+  /** Moonlit window group. */
+  window: { dx: 40, dy: -18 },
+  /** Wall picture frame group. */
+  frame: { dx: 400, dy: -36 },
+  /** Ceiling fan hub. */
+  fan: { x: 480, y: 26 },
+  /** Chhotu's shoulder (rifle pivot): standing right of the nightstand. */
+  gunPivot: { x: 790, y: 404 },
+  /** Grandpa's face (bite target). Portrait (210, 562) + bed offset. */
+  grandpa: { x: 430, y: 330 },
+  /** Alarm clock and lamp shade (portrait + bed offset). */
+  clock: { x: 612, y: 264 },
+  lamp: { x: 638, y: 222 },
+  /** Mosquito flying band (above the bed / in front of the wall). */
+  fly: { top: 46, bottom: 300 },
+  gecko: { y: 150 },
+} as const;
+
+/** Distance from the grandson's shoulder pivot to the rifle's suppressor tip. */
+export const RIFLE_MUZZLE_DIST = 76;
+
+/** Grandpa wakes up when the room's noise reaches this value. */
+export const NOISE_MAX = 100;
+
+/** Shootable coin that drifts through the room; hitting it refunds bullets. */
+export interface CoinTarget {
+  id: number;
+  kind: 'silver' | 'gold';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  bobPhase: number;
+  radius: number;
+  lifeMs: number;
+  maxLifeMs: number;
+}
 
 export interface Mosquito {
   id: number;
@@ -198,6 +246,8 @@ export interface HudSnapshot {
   coilMs: number;
   scoreMultiplier: number;
   mechanicHint?: string;
+  /** 2D only: Grandpa's wake-up meter, 0-100. */
+  noisePct?: number;
   weaponKind?: 'blaster' | 'shotgun' | 'carbine';
   adsZoom?: boolean;
   zoneRadius?: number;

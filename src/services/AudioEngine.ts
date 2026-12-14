@@ -436,6 +436,97 @@ class AudioEngine {
     }
   }
 
+  /** Suppressed rifle: muffled sample through a low-pass, plus the combo chime on kills. */
+  playSilencedShot(combo: number): void {
+    if (this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (this.buffers.gunshot) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.buffers.gunshot;
+      src.playbackRate.value = 1.45 + Math.random() * 0.1;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.22, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      src.connect(lp);
+      lp.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + 0.2);
+    }
+    // Short airy "pfft"
+    const len = Math.floor(this.ctx.sampleRate * 0.08);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2400;
+    bp.Q.value = 0.8;
+    const ng = this.ctx.createGain();
+    ng.gain.value = 0.18;
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.ctx.destination);
+    noise.start(t);
+
+    if (combo >= 2) {
+      const chime = this.ctx.createOscillator();
+      const chimeGain = this.ctx.createGain();
+      const note = 523.25 * Math.pow(1.06, Math.min(combo, 12));
+      chime.type = 'triangle';
+      chime.frequency.setValueAtTime(note, t + 0.04);
+      chime.frequency.exponentialRampToValueAtTime(note * 1.25, t + 0.17);
+      chimeGain.gain.setValueAtTime(0.1, t + 0.04);
+      chimeGain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      chime.connect(chimeGain);
+      chimeGain.connect(this.ctx.destination);
+      chime.start(t + 0.04);
+      chime.stop(t + 0.21);
+    }
+  }
+
+  /** Dull thud of a stray round hitting the wall. */
+  playWallThud(): void {
+    if (this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime + 0.06;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(55, t + 0.14);
+    gain.gain.setValueAtTime(0.32, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.17);
+  }
+
+  /** Bright two-note clink when a coin is shot or grabbed. */
+  playCoinClink(gold: boolean): void {
+    if (this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const notes = gold ? [1318.5, 1975.5] : [1174.7, 1568];
+    notes.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      const start = t + i * 0.07;
+      gain.gain.setValueAtTime(0.07, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(start);
+      osc.stop(start + 0.13);
+    });
+  }
+
   playArmorBonk(): void {
     if (this.muted || !this.ctx) return;
     const t = this.ctx.currentTime;

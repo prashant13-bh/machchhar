@@ -484,7 +484,7 @@ const HUNT_STAGES: Array<{
 }> = [
   {
     zone: 'home',
-    name: 'Home 1: Pochinki 2F Farmhouse',
+    name: 'Home 1: Dadaji\'s Haveli',
     subtitle: 'Loot the 2-story compound, climb stairs to the roof balcony & clear swarms — 3 Bites = Knockout!',
     twist: '🏠 2-Story Compound · 🪜 Climb Stairs · 🎯 Aim Zoom + ⚡ Bat!',
     targetKills: 10,
@@ -495,7 +495,7 @@ const HUNT_STAGES: Array<{
   {
     zone: 'city',
     name: 'City 2: Street Hot-Drop Raid',
-    subtitle: 'Drop beside the Watchtower & UAZ Jeep in real OSM city streets — collect red-flare crates!',
+    subtitle: 'Drop beside the watchtower & parked jeep in real OSM city streets — collect red-flare crates!',
     twist: '🏙️ Live OSM City · 🪂 Flare Airdrops · 🔫 Finite Bullets!',
     targetKills: 14,
     bulletBudget: 24,
@@ -516,8 +516,8 @@ const HUNT_STAGES: Array<{
   {
     zone: 'city',
     name: 'City 4: Mohalla Blue-Zone Ambush',
-    subtitle: 'Roam sandbag bunkers & parks while the Blue Zone shrinks — armored Tank mosquitoes guard alleys!',
-    twist: '🔵 Blue Zone Shrink · 🛡️ Armored Swarms · 📦 Grab Ammo!',
+    subtitle: 'Roam sandbag bunkers & parks while the mosquito-net zone shrinks — armored Tank mosquitoes guard alleys!',
+    twist: '🔵 Net Zone Shrink · 🛡️ Armored Swarms · 📦 Grab Ammo!',
     targetKills: 18,
     bulletBudget: 30,
     timeLimitSec: 120,
@@ -527,7 +527,7 @@ const HUNT_STAGES: Array<{
   {
     zone: 'home',
     name: 'Home 5: Compound Boss King',
-    subtitle: 'CHICKEN DINNER BOSS! Giant Blood-Moon King rules the 2F rooftop — charge Bat Zap to 100%!',
+    subtitle: 'ROOFTOP BOSS! Giant Blood-Moon King rules the 2F rooftop — charge Bat Zap to 100%!',
     twist: '👑 Compound Boss · 🔵 Zone Closing · ⚡ Bat = +4 Ammo!',
     targetKills: 18,
     bulletBudget: 32,
@@ -572,7 +572,7 @@ const HUNT_STAGES: Array<{
   {
     zone: 'home',
     name: 'Home 9: Rooftop Holdout Final',
-    subtitle: 'Hold the Pochinki 2F rooftop balcony against elite waves as the Blue Zone locks the house!',
+    subtitle: 'Hold the haveli rooftop balcony against elite waves as the net zone locks the house!',
     twist: '🏠 2F Rooftop Defence · 🔵 Lock-In Circle · ⚡ Adrenaline!',
     targetKills: 26,
     bulletBudget: 42,
@@ -582,9 +582,9 @@ const HUNT_STAGES: Array<{
   },
   {
     zone: 'city',
-    name: 'City 10: Emperor Royale Finale',
-    subtitle: 'FINAL CHICKEN DINNER! Defeat the Emperor Swarm in your city square inside the final shrinking zone!',
-    twist: '🏆 #1 Mosquito Royale · 👑 Emperor Boss · 🔵 Final Zone!',
+    name: 'City 10: Emperor Swarm Finale',
+    subtitle: 'GRAND FINALE! Defeat the Emperor Swarm in your city square inside the final shrinking zone!',
+    twist: '🏆 Last Hunter Standing · 👑 Emperor Boss · 🔵 Final Net Zone!',
     targetKills: 28,
     bulletBudget: 48,
     timeLimitSec: 155,

@@ -1,7 +1,9 @@
 package com.mct.machchhar
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
@@ -13,8 +15,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 class NativeSettingsActivity : AppCompatActivity() {
 
+    @SuppressLint("SourceLockedOrientationActivity")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         setContentView(R.layout.activity_native_settings)
 
         WindowCompat.setDecorFitsSystemWindows(window, true)

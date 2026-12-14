@@ -14,8 +14,8 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:name=".MainActivity"
-            android:label="@string/title_activity_main"
             android:screenOrientation="sensorLandscape"
+            android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:exported="true">
@@ -29,14 +29,14 @@
 
         <activity
             android:name=".NativeGuideActivity"
-            android:exported="false"
             android:screenOrientation="sensorLandscape"
+            android:exported="false"
             android:theme="@style/AppTheme.NoActionBar" />
 
         <activity
             android:name=".NativeSettingsActivity"
-            android:exported="false"
             android:screenOrientation="sensorLandscape"
+            android:exported="false"
             android:theme="@style/AppTheme.NoActionBar" />
 
         <!-- Google AdMob App ID -->
@@ -65,4 +65,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 </manifest>
