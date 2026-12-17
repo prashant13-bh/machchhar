@@ -1100,7 +1100,7 @@ export class UIController {
           </div>
 
           <div class="ui-ar-strip">
-            <p><strong>New: mosquitoes in your room</strong>Your camera shows your room. Turn around to find the mosquitoes and shoot them.</p>
+            <p><strong>New: mosquitoes in your room</strong>Through your camera: guard sleeping Dadaji on his charpai, or hunt the mosquitoes flying around you.</p>
             <button id="open-ar-hunt" class="ui-btn ui-btn--ar" type="button">Try camera mode</button>
           </div>
 

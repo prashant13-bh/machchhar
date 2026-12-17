@@ -244,6 +244,27 @@ body.ar-camera-on .ar-room { display: none; }
 }
 .ar-points li + li { margin-top: 3px; }
 
+/* Game choice on the intro sheet (Guard Dadaji / Free hunt). */
+.ar-modes { align-self: flex-start; margin: 2px 0 2px; }
+.ar-modes button[aria-checked='true'] {
+  background: var(--accent);
+  color: var(--ui-on-accent);
+}
+
+/* Guard Dadaji: how close he is to waking up. */
+.ar-noise { display: inline-flex; align-items: center; gap: 8px; }
+.ar-noise i {
+  display: block;
+  width: 84px;
+  height: 8px;
+  border-radius: 4px;
+  background: #2a3158;
+  overflow: hidden;
+}
+.ar-noise b { display: block; height: 100%; width: 0; background: #9fd3ff; transition: width 0.15s ease-out; }
+.ar-noise.is-high { border-color: #ff6b81; }
+.ar-noise.is-high b { background: #ff6b81; }
+
 /* ---------- Hub entry ---------- */
 .ui-ar-strip {
   display: flex;

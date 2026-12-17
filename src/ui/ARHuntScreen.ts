@@ -1,4 +1,4 @@
-import { ARHuntEngine, type ArHud, type ArPopup, type ArSummary } from '../engine/ARHuntEngine';
+import { ARHuntEngine, type ArHud, type ArMode, type ArPopup, type ArSummary } from '../engine/ARHuntEngine';
 import { AR_ROUND_SEC } from '../engine/arMath';
 import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
@@ -17,6 +17,8 @@ export class ARHuntScreen {
   private engine: ARHuntEngine | null = null;
   private cameraNote = '';
   private hintTimer: number | null = null;
+  /** Which camera game: guard sleeping Dadaji (default) or the free hunt. */
+  private mode: ArMode = 'guard';
 
   private readonly onBack = (e: Event): void => {
     if (!this.layer) return;
@@ -46,6 +48,7 @@ export class ARHuntScreen {
           <span class="ar-chip ar-hearts" data-ar="hearts"></span>
           <span class="ar-chip" data-ar="time"></span>
           <span class="ar-chip" data-ar="score"></span>
+          <span class="ar-chip ar-noise hidden" data-ar="noise" role="meter" aria-label="Noise" aria-valuemin="0" aria-valuemax="100"><span>Noise</span><i><b data-ar="noise-fill"></b></i></span>
           <span class="ar-chip ar-combo hidden" data-ar="combo"></span>
           <button class="ar-chip ar-pause" type="button" data-ar="pause" aria-label="Pause">Pause</button>
         </div>
@@ -110,7 +113,11 @@ export class ARHuntScreen {
       <div class="card ui-sheet ui-lobby--ar ar-sheet">
         <p class="ui-sheet-kicker">New: camera mode</p>
         <h2 class="ui-sheet-title">Mosquitoes in your room</h2>
-        <p class="ui-sheet-sub">Your camera shows your real room, and mosquitoes fly around you. Turn your phone to find them and tap to shoot. One round is ${AR_ROUND_SEC} seconds. Three bites and the round is over.</p>
+        <div class="ui-seg ar-modes" role="radiogroup" aria-label="Camera game">
+          <button type="button" role="radio" data-ar-mode="guard" aria-checked="${this.mode === 'guard'}">Guard Dadaji</button>
+          <button type="button" role="radio" data-ar-mode="hunt" aria-checked="${this.mode === 'hunt'}">Free hunt</button>
+        </div>
+        <p class="ui-sheet-sub" data-ar="mode-sub">${this.modeSummary()}</p>
         <ul class="ar-points">
           <li>Your camera picture stays on your phone. Nothing is recorded or sent.</li>
           <li>Stay in one spot and keep clear of stairs and furniture while you turn.</li>
@@ -125,9 +132,24 @@ export class ARHuntScreen {
         </div>
       </div>
     `);
+    this.layer?.querySelectorAll<HTMLButtonElement>('[data-ar-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audioEngine.playUiClick();
+        this.mode = btn.dataset.arMode === 'hunt' ? 'hunt' : 'guard';
+        this.layer?.querySelectorAll('[data-ar-mode]').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
+        const sub = this.el('mode-sub');
+        if (sub) sub.textContent = this.modeSummary();
+      });
+    });
     this.el('start-camera')?.addEventListener('click', () => void this.begin(true));
     this.el('start-plain')?.addEventListener('click', () => void this.begin(false));
     this.el('back')?.addEventListener('click', () => this.close());
+  }
+
+  private modeSummary(): string {
+    return this.mode === 'guard'
+      ? `Dadaji is asleep on a charpai in your room. Mosquitoes fly at him from all sides: turn your phone to find them and tap to shoot. Missed shots are loud, so too many wake him up. One round is ${AR_ROUND_SEC} seconds; three bites and it is over.`
+      : `Mosquitoes fly all around you in your room. Turn your phone to find them and tap to shoot. One round is ${AR_ROUND_SEC} seconds. Three bites and the round is over.`;
   }
 
   private async begin(useCamera: boolean): Promise<void> {
@@ -193,8 +215,8 @@ export class ARHuntScreen {
     const popups = this.el('popups');
     if (popups) popups.innerHTML = '';
     this.engine.resize();
-    this.engine.start();
-    telemetry.log('ar_start', { camera: Boolean(this.stream) });
+    this.engine.start(this.mode);
+    telemetry.log('ar_start', { camera: Boolean(this.stream), mode: this.mode });
     this.showHint();
   }
 
@@ -205,7 +227,12 @@ export class ARHuntScreen {
       hint.textContent = text;
       hint.classList.toggle('hidden', text === '');
     };
-    say(this.cameraNote || 'Turn your phone to look around. Tap anywhere to shoot.');
+    say(
+      this.cameraNote ||
+        (this.mode === 'guard'
+          ? 'Look down at Dadaji. Shoot the mosquitoes before they bite him, and don\'t miss too much.'
+          : 'Turn your phone to look around. Tap anywhere to shoot.')
+    );
     if (this.hintTimer !== null) window.clearTimeout(this.hintTimer);
     // Once the gyro has spoken (or not), say how to look around on this phone, then step aside.
     this.hintTimer = window.setTimeout(() => {
@@ -234,6 +261,14 @@ export class ARHuntScreen {
     if (combo) {
       combo.textContent = `x${h.multiplier} combo`;
       combo.classList.toggle('hidden', h.multiplier <= 1);
+    }
+    const noise = this.el('noise');
+    const noiseFill = this.el('noise-fill');
+    if (noise && noiseFill) {
+      noise.classList.toggle('hidden', h.noise === null);
+      noise.classList.toggle('is-high', (h.noise ?? 0) >= 60);
+      noise.setAttribute('aria-valuenow', String(h.noise ?? 0));
+      noiseFill.style.width = `${h.noise ?? 0}%`;
     }
     const boss = this.el('boss');
     const bossFill = this.el('boss-fill');
@@ -321,6 +356,7 @@ export class ARHuntScreen {
     this.layer.querySelector('.ar-hud')?.classList.add('hidden');
     const reward = storage.recordArRun({ score: s.score, kills: s.kills, survived: s.survived });
     telemetry.log('ar_end', {
+      mode: s.mode,
       score: s.score,
       kills: s.kills,
       survived: s.survived,
@@ -328,14 +364,26 @@ export class ARHuntScreen {
       camera: Boolean(this.stream),
     });
     const accuracy = s.shots > 0 ? Math.round((s.hits / s.shots) * 100) : 0;
+    const guard = s.mode === 'guard';
     const title = s.survived
-      ? s.bossDefeated
-        ? 'You beat the King mosquito!'
-        : `You lasted ${AR_ROUND_SEC} seconds!`
-      : 'Bitten three times';
-    const tip = s.survived
+      ? guard
+        ? s.bossDefeated
+          ? 'You beat the King, and Dadaji slept on!'
+          : 'Dadaji slept right through it!'
+        : s.bossDefeated
+          ? 'You beat the King mosquito!'
+          : `You lasted ${AR_ROUND_SEC} seconds!`
+      : s.wokeUp
+        ? 'Too loud: Dadaji woke up!'
+        : guard
+          ? 'Dadaji got bitten three times'
+          : 'Bitten three times';
+    const tipText = s.survived
       ? ''
-      : '<p class="ui-result-next">Tip: follow the arrows at the edge of the screen to find mosquitoes before they dive.</p>';
+      : s.wokeUp
+        ? 'Tip: misses are loud. Wait until a mosquito is inside the crosshair before you shoot.'
+        : 'Tip: follow the arrows at the edge of the screen to find mosquitoes before they dive.';
+    const tip = tipText ? `<p class="ui-result-next">${tipText}</p>` : '';
     this.setSheet(`
       <div class="card ui-sheet ui-result ui-lobby--ar ar-sheet ${s.survived ? '' : 'ui-result--lost'}">
         <p class="ui-sheet-kicker">${s.survived ? 'Round cleared' : 'Round over'}</p>
@@ -366,7 +414,10 @@ export class ARHuntScreen {
   }
 
   private async share(s: ArSummary): Promise<void> {
-    const text = `I shot ${s.kills} mosquitoes in my own room with Machchhar's camera mode and scored ${s.score.toLocaleString()}. Can you beat that?`;
+    const text =
+      s.mode === 'guard'
+        ? `I guarded Dadaji from ${s.kills} mosquitoes in my own room with Machchhar's camera mode and scored ${s.score.toLocaleString()}. Can you beat that?`
+        : `I shot ${s.kills} mosquitoes in my own room with Machchhar's camera mode and scored ${s.score.toLocaleString()}. Can you beat that?`;
     const url = 'https://play.google.com/store/apps/details?id=com.mct.machchhar';
     const btn = this.el<HTMLButtonElement>('share');
     try {

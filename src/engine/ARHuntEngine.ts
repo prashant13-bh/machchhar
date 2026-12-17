@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { assetKit, createKitMosquito } from './AssetKit';
 import { computeComboMultiplier } from './GameRules';
+import { RunnerHeroRig } from './RunnerHeroRig';
 import {
   AR_BOSS_AT_SEC,
   AR_MAX_HEARTS,
@@ -59,6 +60,15 @@ const KIND_INFO: Record<ArKind, { scale: number; hp: number; points: number; rad
 const BITE_DISTANCE = 0.32;
 const DIVE_DISTANCE = 1.0;
 const BOSS_HOVER_DISTANCE = 1.7;
+/** Guard Dadaji: each missed shot adds this much noise (0..100); noise fades at NOISE_FADE per second. */
+export const GUARD_MISS_NOISE = 24;
+const NOISE_FADE = 7;
+/** Where the charpai stands: metres ahead of the player, and the floor height below the phone. */
+const GUARD_BED_DISTANCE = 2.6;
+const GUARD_FLOOR_Y = -1.1;
+
+/** 'hunt': mosquitoes come for you. 'guard': protect sleeping Dadaji (camera version of Sleep Watch). */
+export type ArMode = 'hunt' | 'guard';
 
 export interface ArHud {
   timeLeftSec: number;
@@ -72,6 +82,9 @@ export interface ArHud {
   lookMode: 'gyro' | 'drag';
   /** Boss health 0..1 while the King is in the room, otherwise null. */
   bossHealth: number | null;
+  mode: ArMode;
+  /** Guard Dadaji: how close he is to waking up (0..100); null in hunt mode. */
+  noise: number | null;
 }
 
 export interface ArPopup {
@@ -90,6 +103,9 @@ export interface ArSummary {
   bitesTaken: number;
   survived: boolean;
   bossDefeated: boolean;
+  mode: ArMode;
+  /** Guard Dadaji: the round ended because the noise woke him. */
+  wokeUp: boolean;
 }
 
 export interface ArCallbacks {
@@ -210,6 +226,14 @@ export class ARHuntEngine {
   private bitesTaken = 0;
   private bossSpawned = false;
   private bossDefeated = false;
+  private mode: ArMode = 'hunt';
+  /** Mosquitoes circle and bite this point: the player (origin) or Dadaji's face. */
+  private readonly center = new THREE.Vector3();
+  private guardGroup: THREE.Group | null = null;
+  private dadaji: RunnerHeroRig | null = null;
+  private readonly guardParts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
+  private noise = 0;
+  private wokeUp = false;
   private hudTimerSec = 0;
   private wingClock = 0;
 
@@ -368,8 +392,20 @@ export class ARHuntEngine {
     this.renderer?.setSize(w, h, false);
   }
 
-  start(): void {
+  start(mode: ArMode = this.mode): void {
     this.clearBugs();
+    this.mode = mode;
+    this.noise = 0;
+    this.wokeUp = false;
+    if (mode === 'guard') {
+      // Drag-to-look (no gyro) starts tilted down at the bed; with a gyro the player tilts the phone.
+      if (!this.gyro.has) this.dragPitch = -0.22;
+      this.updateCamera();
+      this.placeGuardScene(this.viewYaw());
+    } else {
+      this.removeGuardScene();
+      this.center.set(0, 0, 0);
+    }
     this.phase = 'playing';
     this.elapsed = 0;
     this.spawnTimerMs = 600;
@@ -416,9 +452,10 @@ export class ARHuntEngine {
     const pos = new THREE.Vector3();
     for (const b of this.bugs) {
       b.root.getWorldPosition(pos);
-      if (isShotHit(origin, dir, pos, KIND_INFO[b.kind].radius) && b.dist < targetDist) {
+      const fromPlayer = pos.length();
+      if (isShotHit(origin, dir, pos, KIND_INFO[b.kind].radius) && fromPlayer < targetDist) {
         target = b;
-        targetDist = b.dist;
+        targetDist = fromPlayer;
       }
     }
 
@@ -430,6 +467,16 @@ export class ARHuntEngine {
       this.combo = 0;
       audioEngine.playGunshot(false, 0);
       this.callbacks.onShot(false);
+      if (this.mode === 'guard') {
+        this.noise = Math.min(100, this.noise + GUARD_MISS_NOISE);
+        if (this.noise >= 100) {
+          this.wokeUp = true;
+          this.callbacks.onPopup({ text: 'Dadaji woke up!', x: 0, y: 0.2, tone: 'bite' });
+          this.finish(false);
+          return;
+        }
+        if (this.noise >= 60) this.callbacks.onPopup({ text: 'Too loud! Dadaji is stirring', x: 0, y: 0.25, tone: 'armour' });
+      }
       this.emitHud();
       return;
     }
@@ -467,6 +514,7 @@ export class ARHuntEngine {
     if (this.phase !== 'playing') return;
     this.elapsed += dt;
     this.wingClock += dt;
+    if (this.noise > 0) this.noise = Math.max(0, this.noise - NOISE_FADE * dt);
 
     const wave = arWaveAt(this.elapsed);
     this.spawnTimerMs -= dt * 1000;
@@ -555,6 +603,14 @@ export class ARHuntEngine {
       p.material.dispose();
     }
     this.gunParts.length = 0;
+    this.removeGuardScene();
+    for (const p of this.guardParts) {
+      p.geometry.dispose();
+      p.material.dispose();
+    }
+    this.guardParts.length = 0;
+    this.guardGroup = null;
+    this.dadaji = null;
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
@@ -611,6 +667,68 @@ export class ARHuntEngine {
     return Math.atan2(-f.x, -f.z);
   }
 
+  /** Charpai with sleeping Dadaji on the floor in front of where the player faces; mosquitoes aim for his face. */
+  private placeGuardScene(headingYaw: number): void {
+    if (!this.guardGroup) this.buildGuardScene();
+    const g = this.guardGroup!;
+    g.position.set(-Math.sin(headingYaw) * GUARD_BED_DISTANCE, GUARD_FLOOR_Y, -Math.cos(headingYaw) * GUARD_BED_DISTANCE);
+    // Long side towards the player, head on the player's left.
+    g.rotation.set(0, headingYaw - Math.PI / 2, 0);
+    if (!g.parent) this.scene.add(g);
+    g.updateMatrixWorld(true);
+    this.center.copy(g.localToWorld(new THREE.Vector3(0, 0.78, 0.72)));
+  }
+
+  private removeGuardScene(): void {
+    if (this.guardGroup?.parent) this.scene.remove(this.guardGroup);
+  }
+
+  private buildGuardScene(): void {
+    const part = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
+      this.guardParts.push({ geometry, material });
+      return new THREE.Mesh(geometry, material);
+    };
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.75 });
+    const rope = new THREE.MeshStandardMaterial({ color: 0xd9c38f, roughness: 0.9 });
+    const sheet = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 });
+    const blanket = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.8 });
+    const g = new THREE.Group();
+    // Charpai: four legs, wooden frame, woven rope bed (long axis along local Z, head end at +Z).
+    for (const [x, z] of [[-0.42, -0.95], [0.42, -0.95], [-0.42, 0.95], [0.42, 0.95]]) {
+      const leg = part(new THREE.CylinderGeometry(0.04, 0.045, 0.42, 8), wood);
+      leg.position.set(x, 0.21, z);
+      g.add(leg);
+    }
+    for (const x of [-0.45, 0.45]) {
+      const rail = part(new THREE.BoxGeometry(0.06, 0.08, 2.0), wood);
+      rail.position.set(x, 0.44, 0);
+      g.add(rail);
+    }
+    for (const z of [-1.0, 1.0]) {
+      const end = part(new THREE.BoxGeometry(0.96, 0.08, 0.06), wood);
+      end.position.set(0, 0.44, z);
+      g.add(end);
+    }
+    const weave = part(new THREE.BoxGeometry(0.86, 0.04, 1.94), rope);
+    weave.position.set(0, 0.44, 0);
+    const mattress = part(new THREE.BoxGeometry(0.82, 0.08, 1.9), sheet);
+    mattress.position.set(0, 0.5, 0);
+    const pillow = part(new THREE.BoxGeometry(0.5, 0.1, 0.3), sheet);
+    pillow.position.set(0, 0.58, 0.78);
+    const cover = part(new THREE.BoxGeometry(0.84, 0.16, 1.05), blanket);
+    cover.position.set(0, 0.64, -0.38);
+    g.add(weave, mattress, pillow, cover);
+
+    // Dadaji: the grandpa hero lying on his back, head on the pillow, no blaster or bat.
+    const rig = new RunnerHeroRig('grandpa');
+    rig.setPropsVisible(false);
+    rig.group.rotation.x = Math.PI / 2;
+    rig.group.position.set(0, 0.66, -0.98);
+    g.add(rig.group);
+    this.dadaji = rig;
+    this.guardGroup = g;
+  }
+
   private pickKind(tankChance: number, singerChance: number): ArKind {
     const r = Math.random();
     if (r < tankChance) return 'tank';
@@ -634,11 +752,13 @@ export class ARHuntEngine {
       model.root.add(sprite);
     }
 
-    // The first few, and the King, start in view; later ones come from all around the room.
+    // Hunt: the first few, and the King, start in view; later ones come from all around the room.
+    // Guard: they come at Dadaji from all sides, from above the bed.
+    const guard = this.mode === 'guard';
     const inView = this.spawnedCount < 3 || kind === 'boss' || Math.random() < 0.45;
-    const spread = inView ? THREE.MathUtils.degToRad(32) : Math.PI;
-    const yaw = this.viewYaw() + (Math.random() * 2 - 1) * spread;
-    const baseElev = kind === 'boss' ? 0.22 : -0.12 + Math.random() * 0.5;
+    const spread = guard ? Math.PI : inView ? THREE.MathUtils.degToRad(32) : Math.PI;
+    const yaw = (guard ? this.viewYaw() + Math.PI : this.viewYaw()) + (Math.random() * 2 - 1) * spread;
+    const baseElev = guard ? 0.25 + Math.random() * 0.45 : kind === 'boss' ? 0.22 : -0.12 + Math.random() * 0.5;
     const bug: ArBug = {
       root: model.root,
       wingL: model.wingL,
@@ -662,8 +782,12 @@ export class ARHuntEngine {
 
   private placeBug(b: ArBug): void {
     const c = Math.cos(b.elev);
-    b.root.position.set(-Math.sin(b.yaw) * c * b.dist, Math.sin(b.elev) * b.dist, -Math.cos(b.yaw) * c * b.dist);
-    b.root.lookAt(0, 0, 0);
+    b.root.position.set(
+      this.center.x - Math.sin(b.yaw) * c * b.dist,
+      this.center.y + Math.sin(b.elev) * b.dist,
+      this.center.z - Math.cos(b.yaw) * c * b.dist
+    );
+    b.root.lookAt(this.center);
     // While buzzing around, turn partly sideways so the body and wings show; face the player on a dive.
     if (!b.diving) b.root.rotateY(0.75 + Math.sin(b.bobPhase * 0.5) * 0.45);
     const flap = Math.sin(this.wingClock * 55 + b.bobPhase) * 0.6;
@@ -678,7 +802,7 @@ export class ARHuntEngine {
     audioEngine.playSleeperOuch();
     nativeBridge.haptic('hurt');
     this.callbacks.onBite();
-    this.callbacks.onPopup({ text: 'Bitten!', x: 0, y: -0.2, tone: 'bite' });
+    this.callbacks.onPopup({ text: this.mode === 'guard' ? 'Dadaji got bitten!' : 'Bitten!', x: 0, y: -0.2, tone: 'bite' });
     if (removeBug) this.removeBug(b);
     if (this.hearts <= 0) {
       this.finish(false);
@@ -713,6 +837,8 @@ export class ARHuntEngine {
       bitesTaken: this.bitesTaken,
       survived,
       bossDefeated: this.bossDefeated,
+      mode: this.mode,
+      wokeUp: this.wokeUp,
     });
   }
 
@@ -744,6 +870,20 @@ export class ARHuntEngine {
 
   private updateEffects(dt: number): void {
     this.gunClock += dt;
+    if (this.dadaji && this.guardGroup?.parent) {
+      this.dadaji.updatePose(dt, {
+        mode: 'sleep',
+        elapsedSec: this.gunClock,
+        jumpY: 0,
+        jumpVelY: 0,
+        lateralLean: this.noise / 100,
+        swingProgress: 0,
+        shootRecoil: 0,
+        aimYaw: 0,
+        aimPitch: 0,
+        shockwaveReady: false,
+      });
+    }
     this.gunKick = Math.max(0, this.gunKick - dt * 7);
     this.poseViewGun();
     if (this.tracer && this.tracerSec > 0) {
@@ -797,6 +937,8 @@ export class ARHuntEngine {
       multiplier: computeComboMultiplier(this.combo),
       arrows,
       lookMode: this.gyro.has ? 'gyro' : 'drag',
+      mode: this.mode,
+      noise: this.mode === 'guard' ? Math.round(this.noise) : null,
       bossHealth: boss ? boss.hp / KIND_INFO.boss.hp : null,
     });
   }

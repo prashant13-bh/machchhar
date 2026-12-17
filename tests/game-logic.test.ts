@@ -1262,3 +1262,66 @@ test('ARHuntEngine: centre shots kill and score, misses reset the combo, bites e
   assert.equal(ended!.survived, true);
   engine.destroy();
 });
+test('ARHuntEngine Guard Dadaji: mosquitoes go for Dadaji, missed shots wake him, bites end the round', async () => {
+  const { ARHuntEngine, GUARD_MISS_NOISE } = await import('../src/engine/ARHuntEngine');
+  const fakeCanvas = {
+    clientWidth: 960,
+    clientHeight: 540,
+    width: 960,
+    height: 540,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as HTMLCanvasElement;
+  let ended: { survived: boolean; wokeUp: boolean; mode: string; bitesTaken: number } | null = null;
+  let lastHud: { noise: number | null; mode: string; hearts: number } | null = null;
+  const engine = new ARHuntEngine(fakeCanvas, {
+    onHud: (h) => (lastHud = h),
+    onPopup: () => {},
+    onBite: () => {},
+    onShot: () => {},
+    onEnd: (s) => (ended = s),
+  });
+  type Bug = { yaw: number; elev: number; baseElev: number; dist: number; diving: boolean; root: { position: { x: number; y: number; z: number } } };
+  const e = engine as unknown as { bugs: Bug[]; spawnBug(kind: string): void; placeBug(b: Bug): void; center: { x: number; y: number; z: number } };
+
+  engine.start('guard');
+  assert.equal(lastHud!.mode, 'guard');
+  assert.equal(lastHud!.noise, 0, 'guard mode shows the noise meter');
+  assert.ok(e.center.z < -1 && e.center.y < 0, 'Dadaji lies ahead of the player and below eye level');
+
+  // A mosquito orbits Dadaji, not the player.
+  e.bugs = [];
+  e.spawnBug('normal');
+  const b = e.bugs[0];
+  b.dist = 1.5;
+  b.elev = 0;
+  b.baseElev = 0;
+  e.placeBug(b);
+  const p = b.root.position;
+  const fromDadaji = Math.hypot(p.x - e.center.x, p.y - e.center.y, p.z - e.center.z);
+  assert.ok(Math.abs(fromDadaji - 1.5) < 1e-6, 'positioned around Dadaji');
+
+  // Diving onto Dadaji bites him.
+  b.dist = 0.5;
+  b.diving = true;
+  for (let s = 0; s < 40 && e.bugs.length; s++) engine.updateSimulation(0.05);
+  assert.equal(lastHud!.hearts, 2, 'Dadaji got bitten');
+
+  // Shots that miss (nothing in the crosshair) are loud; enough of them wake Dadaji.
+  e.bugs = [];
+  const missesToWake = Math.ceil(100 / GUARD_MISS_NOISE);
+  for (let i = 0; i < missesToWake && !ended; i++) engine.fire();
+  assert.ok(ended, 'the round ends when Dadaji wakes');
+  assert.equal(ended!.wokeUp, true);
+  assert.equal(ended!.survived, false);
+  assert.equal(ended!.mode, 'guard');
+
+  // Hunt mode has no noise meter and misses never end the round.
+  ended = null;
+  engine.start('hunt');
+  assert.equal(lastHud!.noise, null);
+  e.bugs = [];
+  for (let i = 0; i < 10; i++) engine.fire();
+  assert.equal(ended, null, 'misses are free in the free hunt');
+  engine.destroy();
+});

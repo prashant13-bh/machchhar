@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { getRunnerCharacter, type RunnerCharacterId } from '../config/profile';
 
 export interface HeroPoseInput {
-  mode: 'idle' | 'sprint' | 'jump';
+  /** 'sleep': lying still with arms at the sides (Guard Dadaji); lateralLean = how restless (0..1). */
+  mode: 'idle' | 'sprint' | 'jump' | 'sleep';
   elapsedSec: number;
   jumpY: number;
   jumpVelY: number;
@@ -26,6 +27,7 @@ export class RunnerHeroRig {
   readonly batGlowLight: THREE.PointLight;
   readonly muzzleLight: THREE.PointLight;
   private readonly muzzleFlash: THREE.Group;
+  private blasterGroup: THREE.Group | null = null;
 
   private hips = new THREE.Group();
   private chest = new THREE.Group();
@@ -211,6 +213,7 @@ export class RunnerHeroRig {
     blaster.add(blasterBody, blasterCore, blasterTip, blasterStripe, blasterGrip, this.muzzleAnchor, this.muzzleLight, this.muzzleFlash);
     // Bigger than life so it reads from the chase camera behind the hero.
     blaster.scale.setScalar(1.9);
+    this.blasterGroup = blaster;
 
     this.elbowL.add(forearmL, handL, blaster);
     this.shoulderL.add(shoulderJointL, upperArmL, this.elbowL);
@@ -415,12 +418,25 @@ export class RunnerHeroRig {
     }
   }
 
+  /** Hide the blaster, the bat and their glows (a sleeping Dadaji carries neither). */
+  setPropsVisible(visible: boolean): void {
+    if (this.blasterGroup) this.blasterGroup.visible = visible;
+    this.batGroup.visible = visible;
+    this.muzzleLight.visible = visible;
+    this.slashArcMesh.visible = visible;
+    this.targetRingMesh.visible = visible;
+  }
+
   getMuzzleWorldPosition(out: THREE.Vector3): THREE.Vector3 {
     this.group.updateMatrixWorld(true);
     return this.muzzleAnchor.getWorldPosition(out);
   }
 
   updatePose(dt: number, state: HeroPoseInput): void {
+    if (state.mode === 'sleep') {
+      this.updateSleepPose(state);
+      return;
+    }
     this.curAimYaw += (state.aimYaw - this.curAimYaw) * Math.min(1, dt * 18);
     this.curAimPitch += (state.aimPitch - this.curAimPitch) * Math.min(1, dt * 18);
 
@@ -520,4 +536,29 @@ export class RunnerHeroRig {
       (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
     }
   }
-}
+
+  /** Lying asleep: slow breathing, arms at the sides, legs straight; tosses and turns when restless. */
+  private updateSleepPose(state: HeroPoseInput): void {
+    const t = state.elapsedSec;
+    const breath = Math.sin(t * 1.6);
+    const restless = THREE.MathUtils.clamp(state.lateralLean, 0, 1);
+    const toss = Math.sin(t * 7) * restless;
+    this.hips.position.y = 0.92;
+    this.hips.rotation.set(0, toss * 0.12, 0);
+    this.chest.rotation.set(0.02 + breath * 0.025, toss * 0.18, 0);
+    this.chest.scale.set(1 + breath * 0.012, 1, 1 + breath * 0.03);
+    this.headGroup.rotation.set(-0.1, 0.35 + toss * 0.4, 0.05);
+    this.hipL.rotation.set(0, 0, 0.04);
+    this.kneeL.rotation.set(0.05, 0, 0);
+    this.ankleL.rotation.set(0, 0, 0);
+    this.hipR.rotation.set(0, 0, -0.04);
+    this.kneeR.rotation.set(0.05 + restless * Math.max(0, toss) * 0.5, 0, 0);
+    this.ankleR.rotation.set(0, 0, 0);
+    this.shoulderL.rotation.set(0.05, 0, -0.12);
+    this.elbowL.rotation.set(0.25, 0, 0);
+    this.shoulderR.rotation.set(0.05, 0, 0.12);
+    this.elbowR.rotation.set(0.25, 0, 0);
+    this.muzzleFlash.visible = false;
+    this.muzzleLight.intensity = 0;
+    this.batGlowLight.intensity = 0;
+  }}
