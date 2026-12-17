@@ -317,6 +317,7 @@ export class ARHuntEngine {
   private gunFlash = new THREE.Group();
   /** Where the sight's red dot sits on the rifle (model space). */
   private sightDot = new THREE.Vector3();
+  private reticle: THREE.Object3D | null = null;
   /** 0 = rifle at the hip, 1 = aimed down the sight. */
   private aimBlend = 0;
   private aiming = false;
@@ -441,6 +442,7 @@ export class ARHuntEngine {
     this.gunMuzzle = rifle.muzzle;
     this.gunFlash = rifle.flash;
     this.sightDot = rifle.sightDot;
+    this.reticle = rifle.reticle;
     this.viewGun.add(rifle.group);
     // A soft fill light that travels with the rifle so its metal always reads, in any room.
     const fill = new THREE.PointLight(0xffffff, 0.55, 1.4);
@@ -460,7 +462,7 @@ export class ARHuntEngine {
     const reloadDip = this.reloadSec > 0 ? Math.sin((1 - this.reloadSec / AR_RELOAD_SEC) * Math.PI) : 0;
     const hip = { x: 0.13, y: -0.118, z: -0.29, rx: 0.05, ry: 0.16, rz: 0.03 };
     // Aimed: the red dot sits on the view axis, a little in front of the eye.
-    const aim = { x: -this.sightDot.x, y: -this.sightDot.y, z: -0.34 - this.sightDot.z, rx: 0, ry: 0, rz: 0 };
+    const aim = { x: -this.sightDot.x, y: -this.sightDot.y, z: -0.2 - this.sightDot.z, rx: 0, ry: 0, rz: 0 };
     const mix = (p: number, q: number) => p + (q - p) * a;
     this.viewGun.position.set(
       mix(hip.x, aim.x),
@@ -468,6 +470,7 @@ export class ARHuntEngine {
       mix(hip.z, aim.z) + this.gunKick * (0.035 - a * 0.02)
     );
     this.viewGun.rotation.set(mix(hip.rx, aim.rx) + this.gunKick * (0.16 - a * 0.1) + reloadDip * 0.5, mix(hip.ry, aim.ry), mix(hip.rz, aim.rz) - reloadDip * 0.4);
+    if (this.reticle) this.reticle.visible = a > 0.6;
     this.gunFlash.visible = this.gunKick > 0.45;
     if (this.gunFlash.visible) {
       this.gunFlash.scale.setScalar(0.6 + this.gunKick * 0.7);
