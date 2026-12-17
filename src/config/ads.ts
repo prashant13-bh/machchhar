@@ -9,10 +9,10 @@ export interface AdUnitSet {
 
 export const AD_CONFIG = {
   /**
-   * Live production AdMob IDs active (`useTestAds: false`).
-   * Toggle to `true` during local emulator/device debugging with Google test ads.
+   * Live production AdMob IDs are active. Builds made with VITE_TEST_ADS=1 (phone test APKs)
+   * use Google's test ads instead, so testing never taps your own live ads.
    */
-  useTestAds: false,
+  useTestAds: import.meta.env?.VITE_TEST_ADS === '1',
 
   /** Google's official AdMob test IDs */
   androidTestIds: {
