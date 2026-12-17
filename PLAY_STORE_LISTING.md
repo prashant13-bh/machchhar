@@ -1,6 +1,7 @@
 # Google Play Console Store Listing Kit — Machchhar: Raat ka Daaku
 
-Use this ready-to-paste copy and checklist when creating your app in **Google Play Console**.
+Ready-to-paste text and a checklist for the Play Console store listing. Updated for **v1.1.0 (build 21)**:
+landscape, three games (Sleep Watch, Night Run, Mosquito Hunt), Chhotu and Dadaji.
 
 ---
 
@@ -10,23 +11,44 @@ Use this ready-to-paste copy and checklist when creating your app in **Google Pl
 `Machchhar: Raat ka Daaku`
 
 ### Short Description (max 80 chars)
-`Aim from bed, blast singing & buzzing mosquitoes, and don't wake sleepy Uncle!`
+`Shoot mosquitoes quietly and don't wake Dadaji! Plus a 3D run and a 3D hunt.`
 
 ### Full Description (max 4,000 chars)
 ```text
-Uncle just wants a peaceful night's sleep—but the room is full of buzzing, dodging, and SINGING mosquitoes!
+Dadaji ko mat jagao! Don't wake Grandpa!
 
-Grab your cartoon blaster from under the blanket, line up the dotted aiming sight, and snipe mosquitoes one by one before they bite and wake him up!
+It's night, Dadaji is fast asleep, and the room is full of mosquitoes. You are Chhotu, with a silent rifle and a few bullets. Shoot every mosquito before they bite him, but stay quiet: misses, bites and noise wake him up.
 
-FEATURES:
-• DOTTED AIMING & SATISFYING SHOOTING: Drag or hover to aim the dotted trajectory sight, lock onto targets, and fire crisp shots with recoil, tracers, and shell casings.
-• HILARIOUS SINGING MOSQUITOES: Watch out for DJ Singing Mosquitoes wearing headphones and sunglasses—blasting them mid-song triggers instant MIC DROP reactions!
-• COMICAL MEME & VOICE REACTIONS: Enjoy funny sound effects, realistic mosquito buzzes, and dramatic Hindi/Hinglish comedy voice reactions on hits, misses, and close calls.
-• TACTICAL 6-SHOT CLIP & POWER-UPS: Manage your 6-bullet reload under pressure, or grab ⚡ Zap Ammo (unlimited rapid chain shots), 🌀 Sleep Coil (slow-motion), and 💖 Deep Sleep (+1 Heart).
-• PROGRESSIVE NIGHTS & BOSS BATTLES: Conquer Campaign Nights—including armored 2-HP Tanks, evasive Ninjas, and the Giant King Mosquito Boss—or jump into Endless Night for high-score chases!
-• FAIR & FUN PROGRESSION: Earn coins from Fever Streaks and star ratings to equip pre-level boosters, or use optional rewarded ads for Second Wind revives and instant stamina refills.
+THREE GAMES IN ONE
 
-Can you protect Uncle's beauty sleep until morning? Download Machchhar: Raat ka Daaku and start blasting!
+SLEEP WATCH (2D)
+• Aim, shoot and keep Dadaji's sleep meter low.
+• Bullets are limited. Shoot silver and gold coins to earn more.
+• 10 nights, each with its own twist: a power cut, DJ mosquitoes singing songs, a ceiling fan that blows them off course, a friendly wall gecko that eats them, splitters that burst into mini mosquitoes, an alarm clock that freezes the room, and two boss nights.
+• Endless mode when you want to chase a high score.
+
+NIGHT RUN (3D)
+• 10 runs through gully markets, monsoon alleys, neon bazaars and a blood moon night.
+• Switch lanes around cows and parked autos, jump barricades and open manholes, and shoot the swarm as you run.
+• Boss chases on runs 5 and 10.
+
+MOSQUITO HUNT (3D)
+• 10 night stages: dusk at the haveli, a chai stall street, a moonlit terrace, a wedding lane full of lights, a power cut you play by torchlight, a Diwali bazaar, a rooftop storm, and more.
+• Climb stairs, aim with the scope, grab supply crates and stay inside the closing mosquito-net zone.
+• Face the Mosquito King and the Mosquito Emperor.
+
+MORE TO PLAY FOR
+• Stars and ranks for every level, and coins to spend on boosters: Zap racket, Coil and Extra heart.
+• 8 heroes to unlock.
+• Daily bonus coins.
+• Share a funny card when Dadaji wakes up, or challenge a friend to beat your score.
+• Move and resize the on-screen buttons, with a left-handed layout too.
+• Play in English or Kannada, with Hindi comedy voice lines.
+
+FREE TO PLAY
+The game is free and shows ads. Some rewards, like double coins or a second chance, come from short ads that play only if you choose to watch them.
+
+Can you keep Dadaji asleep until morning?
 ```
 
 ---
@@ -54,6 +76,7 @@ Because the app integrates **Google AdMob (`@capacitor-community/admob`)** and s
   - **Device or other IDs** (Advertising ID): Collected & Shared for *Advertising or marketing* & *Analytics / Fraud prevention*.
   - **App activity / App info and performance**: Crash logs / Diagnostics / Ad interactions via Google Mobile Ads SDK.
 - **Account creation**: Does not apply / No login required.
+- **OpenStreetMap street maps** (Mosquito Hunt city screen): only when the player taps to load a real street map, the app sends the map area around the chosen city's preset centre to OpenStreetMap servers. It sends no location from the phone and no personal data, so it should not add a data type to the form; it is disclosed in the privacy policy (section 3). Check this against Google's current data type definitions when you fill in the form.
 
 ---
 
@@ -65,22 +88,19 @@ Because the app integrates **Google AdMob (`@capacitor-community/admob`)** and s
 
 ---
 
-## 5. Generated Graphic Assets (Ready to Upload in `store-assets/`)
+## 5. Graphic Assets
 
+### Still usable (`store-assets/`)
 - **App Icon (`512 × 512 px` PNG)**: `store-assets/playstore-icon-512x512.png`
-- **Feature Graphic (`1024 × 500 px` JPEG / PNG)**: `store-assets/playstore-feature-1024x500.jpg` (and `store-assets/playstore-feature-1024x500.png`)
-- **Phone Screenshots (`1080 × 1920 px` PNG — Real In-Game Captures)**:
-  - `store-assets/screenshot-1-1080x1920.png` (*Aim & Blast From Bed*)
-  - `store-assets/screenshot-2-1080x1920.png` (*Defeat The King Swarm*)
-  - `store-assets/screenshot-3-1080x1920.png` (*Conquer Every Night*)
-  - `store-assets/screenshot-4-1080x1920.png` (*Equip & Chase High Scores*)
-- **Android Launcher Icons**: Updated across `android/app/src/main/res/mipmap-*` (`mdpi` through `xxxhdpi`) and web PWA icons (`public/icon-192.png`, `public/icon-512.png`, `public/favicon.svg`).
+- **Feature Graphic (`1024 × 500 px`)**: `store-assets/playstore-feature-1024x500.jpg` (and `.png`). Check it still matches the game before reusing it.
+- **Android Launcher Icons**: `android/app/src/main/res/mipmap-*` and web PWA icons (`public/icon-192.png`, `public/icon-512.png`, `public/favicon.svg`).
 
-### Google Play Games on PC Assets (`store-assets/`)
+### Phone screenshots: need new captures
+- **Do not reuse** `store-assets/screenshot-1…4-1080x1920.png`. They are portrait captures of the old game ("Uncle", aim from bed), and the game is now landscape.
+- **`docs/screenshots/` can't be uploaded as they are.** Play requires each side to be 320–3,840 px and the long side to be **at most twice** the short side. Those captures are 892 × 412 or 1784 × 824 (about 2.17 : 1), so Play rejects them.
+- **What to upload instead**: 4–8 landscape captures at **1920 × 1080** (16 : 9), for example one of each game in play, a boss, and a results screen. Good scenes to recapture: `15-clean-sleep-watch-menu`, `20-hunt-blood-moon`, `21-hunt-power-cut-torch`, `26-runner-gully-market`, `28-runner-neon-bazaar`, `32-result-grandpa-woke`.
+
+### Google Play Games on PC (`store-assets/`)
 - **PC Logo (`600 × 400 px` transparent PNG)**: `store-assets/pc-logo-600x400.png`
-- **PC Feature Graphic (`1920 × 1080 px` 16:9 JPG, text-free game cover)**: `store-assets/pc-feature-1920x1080.jpg`
-- **PC Screenshots (`1920 × 1080 px` 16:9 PNG — Real Desktop Theater Captures)**:
-  - `store-assets/pc-screenshot-1-1920x1080.png` (*Night 4 Desktop Gameplay*)
-  - `store-assets/pc-screenshot-2-1920x1080.png` (*Night 5 King Mosquito Boss Battle*)
-  - `store-assets/pc-screenshot-3-1920x1080.png` (*Campaign Night Selector*)
-  - `store-assets/pc-screenshot-4-1920x1080.png` (*Title, Daily Night Bonus & Loadout*)
+- **PC Feature Graphic (`1920 × 1080 px`)**: `store-assets/pc-feature-1920x1080.jpg`
+- **PC Screenshots (`1920 × 1080 px`)**: `store-assets/pc-screenshot-1…4-1920x1080.png`. These are older captures; replace them with new 1920 × 1080 captures of the current game when you recapture the phone screenshots.
