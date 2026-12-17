@@ -466,7 +466,12 @@ async function main() {
     await sleep(220);
     assert.equal(await evalJs(cdp, `document.body.classList.contains('mode-hunt')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hunt-joy-pad').classList.contains('hidden')`), true);
-    assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hunt-compass'))`), true);
+    // No text tags over the game: compass line, kill feed, hints and timer tags were removed.
+    assert.equal(
+      await evalJs(cdp, `['hunt-compass', 'hunt-killfeed', 'hud-mechanic', 'hud-tags'].some((id) => document.getElementById(id))`),
+      false,
+      'text tags must not cover the 3D view'
+    );
     assert.equal(await evalJs(cdp, `Boolean(document.getElementById('hunt-minimap'))`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hud-aim-btn').classList.contains('hidden')`), true);
     assert.equal(await evalJs(cdp, `!document.getElementById('hud-timer').classList.contains('hidden')`), true);
