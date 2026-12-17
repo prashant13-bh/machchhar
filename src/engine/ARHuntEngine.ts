@@ -292,7 +292,7 @@ export class ARHuntEngine {
         powerPreference: 'high-performance',
       });
       this.renderer.setClearColor(0x000000, 0);
-      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.setPixelRatio(Math.min(dpr, 2));
     } catch {
       this.renderer = null; // No WebGL (tests, very old phones): the simulation still runs.
     }

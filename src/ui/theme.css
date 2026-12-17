@@ -52,14 +52,24 @@ body {
   padding: 12px 18px 10px;
   min-height: 44px;
   cursor: pointer;
-  box-shadow: 0 4px 0 var(--btn-edge);
+  /* Chunky game button: light top lip, shaded bottom, solid pressed edge. */
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.16),
+    0 4px 0 var(--btn-edge),
+    0 6px 10px rgba(0, 0, 0, 0.28);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+  letter-spacing: 0.2px;
   transform: translateY(0);
   transition: transform 0.06s ease-out, box-shadow 0.06s ease-out;
   pointer-events: auto;
 }
 .ui-btn:active {
   transform: translateY(3px);
-  box-shadow: 0 1px 0 var(--btn-edge);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.16),
+    0 1px 0 var(--btn-edge);
 }
 .ui-btn:focus-visible,
 .ui-textbtn:focus-visible,
@@ -446,6 +456,50 @@ body:has(.ui-hub) .hud-bar-compact .icon-btn {
   text-shadow: none;
 }
 
+/* ---------- Popup header with illustration (src/ui/art.ts) ---------- */
+.ui-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ui-sheet-head-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ui-art {
+  flex: 0 0 auto;
+  width: 104px;
+  height: 78px;
+}
+.ui-art svg { display: block; width: 100%; height: 100%; }
+@media (max-height: 380px) {
+  .ui-art { width: 80px; height: 60px; }
+}
+@media (max-width: 420px) {
+  .ui-sheet-head { gap: 10px; }
+  .ui-art { width: 76px; height: 57px; }
+}
+
+/* ---------- Mosquito Hunt: outside the net zone (no text, just red edges + mini-map) ---------- */
+.hunt-zone-warn {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 90px 24px rgba(255, 50, 80, 0.55);
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+  z-index: 3;
+}
+.hunt-zone-warn.is-on { opacity: 1; animation: zone-pulse 1s ease-in-out infinite; }
+@keyframes zone-pulse { 50% { opacity: 0.55; } }
+.hunt-minimap-wrap.is-danger { border-color: #ff4d6d !important; box-shadow: 0 0 0 2px #ff4d6d; }
+@media (prefers-reduced-motion: reduce) {
+  .hunt-zone-warn.is-on { animation: none; }
+}
+
 /* ---------- Results (win / lose) ---------- */
 .card.ui-sheet.ui-result {
   width: min(540px, 94vw);
@@ -678,3 +732,9 @@ body.mode-3d .hud-center-info .hud-mechanic-pill {
 }
 [data-theme='light'] .ui-result-rank strong { color: var(--ui-text) !important; }
 [data-theme='light'] .ui-stars-empty { color: #c9cfe2; }
+
+/* First-run splash: the sleeping Dadaji picture above the hook line. */
+.ui-art.ui-art--hero { width: 150px; height: 112px; margin: 0 auto 4px; }
+@media (max-height: 380px) {
+  .ui-art.ui-art--hero { width: 108px; height: 81px; }
+}

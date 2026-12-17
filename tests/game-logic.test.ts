@@ -1325,3 +1325,119 @@ test('ARHuntEngine Guard Dadaji: mosquitoes go for Dadaji, missed shots wake him
   assert.equal(ended, null, 'misses are free in the free hunt');
   engine.destroy();
 });
+
+test('Levels: every stage of all three games is winnable on bullets, gets harder in order, and has bosses at 5 and 10', () => {
+  const games = [
+    { name: 'Sleep Watch', count: TOTAL_CAMPAIGN_LEVELS, get: (i: number) => getLevelConfig(i) },
+    { name: 'Night Run', count: TOTAL_RUNNER_LEVELS, get: (i: number) => getRunnerLevelConfig(i) },
+    { name: 'Mosquito Hunt', count: TOTAL_HUNT_LEVELS, get: (i: number) => getHuntLevelConfig(i) },
+  ];
+  for (const g of games) {
+    let prev: ReturnType<typeof getLevelConfig> | null = null;
+    for (let i = 1; i <= g.count; i++) {
+      const c = g.get(i);
+      const where = `${g.name} level ${i}`;
+      assert.ok(c.bulletBudget >= c.targetKills * 1.5, `${where}: ${c.bulletBudget} bullets for ${c.targetKills} kills leaves too little room for misses`);
+      const w = c.weights;
+      const parts = [w.normal, w.ninja, w.tank, w.singer, w.splitter ?? 0];
+      assert.ok(parts.every((p) => p >= 0) && parts.reduce((a, b) => a + b, 0) > 0, `${where}: spawn weights`);
+      assert.ok(c.maxHearts >= 3 && c.maxConcurrent >= 1 && c.spawnIntervalMs >= 400, `${where}: sane hearts/spawns`);
+      assert.equal(c.isBossLevel, i === 5 || i === 10, `${where}: boss levels are 5 and 10`);
+      if (prev) {
+        assert.ok(c.targetKills >= prev.targetKills, `${where}: target never drops`);
+        assert.ok(c.speedMultiplier >= prev.speedMultiplier, `${where}: mosquitoes never get slower`);
+        assert.ok(c.spawnIntervalMs <= prev.spawnIntervalMs, `${where}: spawns never get slower`);
+      }
+      prev = c;
+    }
+  }
+  // Endless nights keep the same guarantees as they climb.
+  for (let i = TOTAL_CAMPAIGN_LEVELS + 1; i <= TOTAL_CAMPAIGN_LEVELS + 20; i++) {
+    const c = getLevelConfig(i);
+    assert.ok(c.bulletBudget >= c.targetKills * 1.5, `Endless night ${i}: bullets`);
+    assert.ok(c.speedMultiplier <= 1.85 && c.dodgeChance <= 0.42 && c.maxConcurrent <= 11, `Endless night ${i}: capped difficulty`);
+  }
+});
+
+test('Probability: mosquito types spawn in the proportions each night sets', () => {
+  memStorage.clear();
+  const engine = new GameEngine(createMockCanvas(), {
+    onPhaseChange: () => {},
+    onHudUpdate: () => {},
+    onAchievementUnlock: () => {},
+  });
+  const e = engine as unknown as { level: ReturnType<typeof getLevelConfig>; pickMosquitoKind(): string };
+  for (const night of [1, 3, 7, 10]) {
+    e.level = getLevelConfig(night);
+    const w = e.level.weights;
+    const total = w.normal + w.ninja + w.tank + w.singer + (w.splitter ?? 0);
+    const counts: Record<string, number> = {};
+    const N = 20000;
+    for (let i = 0; i < N; i++) {
+      const k = e.pickMosquitoKind();
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    for (const kind of ['normal', 'ninja', 'tank', 'singer', 'splitter'] as const) {
+      const expected = (w[kind] ?? 0) / total;
+      const actual = (counts[kind] ?? 0) / N;
+      assert.ok(Math.abs(actual - expected) < 0.02, `Night ${night} ${kind}: expected ${(expected * 100).toFixed(1)}%, got ${(actual * 100).toFixed(1)}%`);
+      if (expected === 0) assert.equal(counts[kind] ?? 0, 0, `Night ${night}: no ${kind} when its weight is 0`);
+    }
+  }
+  engine.destroy();
+});
+
+test('City map service (OpenStreetMap): offline falls back to the built-in city, a real reply builds streets, thin replies are ignored', async () => {
+  const { realCityMapService } = await import('../src/services/RealCityMapService');
+  const w = globalThis.window as unknown as { setTimeout?: typeof setTimeout };
+  w.setTimeout ??= setTimeout;
+  const realFetch = globalThis.fetch;
+  try {
+    // Offline: every request fails, the built-in blueprint is used and nothing throws.
+    globalThis.fetch = (async () => {
+      throw new Error('offline');
+    }) as typeof fetch;
+    const offline = await realCityMapService.fetchLiveOsmCity('Mumbai');
+    assert.notEqual(offline.source, 'osm_live', 'offline keeps the built-in city');
+    assert.ok(offline.buildings.length > 0);
+
+    // A real-looking reply: 4 square buildings away from the spawn plaza and one road.
+    const nodes: Array<{ type: 'node'; id: number; lat: number; lon: number }> = [];
+    const ways: Array<{ type: 'way'; id: number; nodes: number[]; tags: Record<string, string> }> = [];
+    const base = { lat: 18.9389, lng: 72.8258 }; // the service's preset centre for Mumbai
+    let nid = 1;
+    const square = (dLat: number, dLng: number) => {
+      const ids: number[] = [];
+      for (const [a, b] of [[0, 0], [0, 0.00012], [0.00012, 0.00012], [0.00012, 0]]) {
+        nodes.push({ type: 'node', id: nid, lat: base.lat + dLat + a, lon: base.lng + dLng + b });
+        ids.push(nid++);
+      }
+      return ids;
+    };
+    ways.push({ type: 'way', id: 100, nodes: square(0.0002, 0.0002), tags: { building: 'yes' } });
+    ways.push({ type: 'way', id: 101, nodes: square(-0.0003, 0.0002), tags: { building: 'commercial' } });
+    ways.push({ type: 'way', id: 102, nodes: square(0.0002, -0.0003), tags: { building: 'yes', 'building:levels': '5' } });
+    ways.push({ type: 'way', id: 103, nodes: square(-0.0003, -0.0003), tags: { building: 'yes' } });
+    nodes.push({ type: 'node', id: 900, lat: base.lat - 0.0004, lon: base.lng }, { type: 'node', id: 901, lat: base.lat + 0.0004, lon: base.lng });
+    ways.push({ type: 'way', id: 104, nodes: [900, 901], tags: { highway: 'residential' } });
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ elements: [...nodes, ...ways] }), { status: 200 });
+    }) as typeof fetch;
+    const live = await realCityMapService.fetchLiveOsmCity('Mumbai');
+    assert.equal(requests, 1, 'one request when the first server answers');
+    assert.equal(live.source, 'osm_live');
+    assert.equal(live.buildings.length, 4);
+    assert.ok(live.buildings.some((b) => b.levels === 5), 'building heights come from the map');
+    assert.ok(live.roads.length >= 1);
+    assert.equal(realCityMapService.getCityBlueprint('Mumbai').source, 'osm_live', 'the live map is cached for next time');
+
+    // Too few buildings: keep what we had instead of an empty city.
+    globalThis.fetch = (async () => new Response(JSON.stringify({ elements: [...nodes.slice(0, 4), ways[0]] }), { status: 200 })) as typeof fetch;
+    const thin = await realCityMapService.fetchLiveOsmCity('Delhi');
+    assert.notEqual(thin.source, 'osm_live');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

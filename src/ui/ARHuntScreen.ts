@@ -4,6 +4,7 @@ import { audioEngine } from '../services/AudioEngine';
 import { nativeBridge } from '../services/NativeBridge';
 import { storage } from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
+import { sheetHead } from './art';
 
 /**
  * Screens for AR Mosquito Hunt (camera mode): intro with the camera and safety notes, the in-game
@@ -111,8 +112,7 @@ export class ARHuntScreen {
     const canUseCamera = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
     this.setSheet(`
       <div class="card ui-sheet ui-lobby--ar ar-sheet">
-        <p class="ui-sheet-kicker">New: camera mode</p>
-        <h2 class="ui-sheet-title">Mosquitoes in your room</h2>
+        ${sheetHead('camera', '<p class="ui-sheet-kicker">New: camera mode</p><h2 class="ui-sheet-title">Mosquitoes in your room</h2>')}
         <div class="ui-seg ar-modes" role="radiogroup" aria-label="Camera game">
           <button type="button" role="radio" data-ar-mode="guard" aria-checked="${this.mode === 'guard'}">Guard Dadaji</button>
           <button type="button" role="radio" data-ar-mode="hunt" aria-checked="${this.mode === 'hunt'}">Free hunt</button>
@@ -332,8 +332,7 @@ export class ARHuntScreen {
     this.engine.pause();
     this.setSheet(`
       <div class="card ui-sheet ui-lobby--ar ar-sheet">
-        <p class="ui-sheet-kicker">Paused</p>
-        <h2 class="ui-sheet-title">Take a breath</h2>
+        ${sheetHead('pause', '<p class="ui-sheet-kicker">Paused</p><h2 class="ui-sheet-title">Take a breath</h2>')}
         <p class="ui-sheet-sub">The mosquitoes wait where they are.</p>
         <div class="ui-result-actions">
           <button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="resume">Resume</button>
@@ -386,8 +385,10 @@ export class ARHuntScreen {
     const tip = tipText ? `<p class="ui-result-next">${tipText}</p>` : '';
     this.setSheet(`
       <div class="card ui-sheet ui-result ui-lobby--ar ar-sheet ${s.survived ? '' : 'ui-result--lost'}">
-        <p class="ui-sheet-kicker">${s.survived ? 'Round cleared' : 'Round over'}</p>
-        <h2 class="ui-sheet-title">${title}</h2>
+        ${sheetHead(
+          s.survived ? (guard ? 'sleeping' : 'trophy') : s.wokeUp ? 'awake' : 'bitten',
+          `<p class="ui-sheet-kicker">${s.survived ? 'Round cleared' : 'Round over'}</p><h2 class="ui-sheet-title">${title}</h2>`
+        )}
         ${reward.isBest && s.score > 0 ? '<p class="ui-result-note">New best score!</p>' : ''}
         <dl class="ui-facts">
           <div><dt>Score</dt><dd>${s.score.toLocaleString()}</dd></div>

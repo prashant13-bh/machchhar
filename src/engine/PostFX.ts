@@ -19,6 +19,8 @@ const QUALITY_KEY = 'machchhar_gfx_quality';
 /** Below this average frame rate (over the sample window) the effects switch off. */
 export const MIN_FPS_FOR_EFFECTS = 42;
 const SAMPLE_FRAMES = 150;
+/** Frames skipped before timing starts: the first seconds compile shaders and are slow on every phone. */
+const WARMUP_FRAMES = 150;
 
 /** True when the timed frames (seconds each) average below the minimum frame rate. */
 export function shouldDowngrade(frameSeconds: readonly number[], minFps = MIN_FPS_FOR_EFFECTS): boolean {
@@ -34,6 +36,12 @@ export function loadSavedQuality(): GfxQuality {
   } catch {
     return 'high';
   }
+}
+
+/** Pixel density for the 3D games: sharp (up to 2x) on phones that keep up, 1.25x on slow ones. */
+export function qualityPixelRatio(quality: GfxQuality = loadSavedQuality()): number {
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  return Math.min(dpr, quality === 'high' ? 2 : 1.25);
 }
 
 function saveQuality(q: GfxQuality): void {
@@ -87,6 +95,7 @@ export class PostFX {
   private frameSamples: number[] = [];
   private lastRenderAt = 0;
   private watching = true;
+  private warmupLeft = WARMUP_FRAMES;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -132,7 +141,8 @@ export class PostFX {
   render(): void {
     const now = performance.now();
     if (this.composer && this.watching) {
-      if (this.lastRenderAt > 0) this.frameSamples.push((now - this.lastRenderAt) / 1000);
+      if (this.warmupLeft > 0) this.warmupLeft -= 1;
+      else if (this.lastRenderAt > 0) this.frameSamples.push((now - this.lastRenderAt) / 1000);
       if (this.frameSamples.length >= SAMPLE_FRAMES) {
         this.watching = false;
         if (shouldDowngrade(this.frameSamples)) {
@@ -151,12 +161,17 @@ export class PostFX {
   rewatch(): void {
     this.frameSamples = [];
     this.lastRenderAt = 0;
+    this.warmupLeft = WARMUP_FRAMES;
     this.watching = this.quality === 'high';
   }
 
   setQuality(q: GfxQuality): void {
     if (q === this.quality) return;
     this.quality = q;
+    // Slow phone: fewer pixels as well as no effects.
+    const cssSize = this.renderer.getSize(new THREE.Vector2());
+    this.renderer.setPixelRatio(qualityPixelRatio(q));
+    this.renderer.setSize(cssSize.x, cssSize.y, false);
     if (q === 'low') {
       this.disposeComposer();
     } else {

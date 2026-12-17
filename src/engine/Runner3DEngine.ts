@@ -14,7 +14,7 @@ import {
   computeWinningRank,
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
-import { PostFX, applyNightEnvironment } from './PostFX';
+import { PostFX, applyNightEnvironment, qualityPixelRatio } from './PostFX';
 import { RUNNER_CAM, shoulderCameraPose, smoothFactor } from './chaseCamera';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 import { assetKit, createKitMosquito } from './AssetKit';
@@ -106,6 +106,7 @@ export class Runner3DEngine {
   private camSnap = true;
   /** Bloom + film grade; switches itself off on slow phones. */
   private postFx: PostFX | null = null;
+  private prewarmed = false;
   private raycaster = new THREE.Raycaster();
   private textures: RunnerWorldTextureSet | null = null;
 
@@ -324,7 +325,7 @@ export class Runner3DEngine {
         antialias: (window.devicePixelRatio || 1) <= 1.5,
         powerPreference: 'high-performance',
       });
-      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      r.setPixelRatio(qualityPixelRatio());
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.08;
       // Real-look lighting: the hero casts a shadow on the road, and metal/glass pick up night reflections.
@@ -765,8 +766,24 @@ export class Runner3DEngine {
     return this.phase;
   }
 
+  /**
+   * Compiles this game's shaders (scene materials and the bloom/grade passes) ahead of time, while
+   * the player is still on the menus, so the first seconds of the first level don't stutter.
+   */
+  prewarm(): void {
+    if (!this.renderer || this.prewarmed) return;
+    this.prewarmed = true;
+    try {
+      this.renderer.compile(this.scene, this.camera);
+      if (this.postFx) this.postFx.render();
+      else this.renderer.render(this.scene, this.camera);
+    } catch {
+      // Warm-up is only an optimisation.
+    }
+  }
+
   resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = qualityPixelRatio();
     const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;

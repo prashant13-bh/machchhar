@@ -52,6 +52,7 @@ import {
 } from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
 import { ARHuntScreen } from './ARHuntScreen';
+import { ART, sheetHead } from './art';
 
 type ScreenName =
   | 'hub'
@@ -137,6 +138,7 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop first-run">
         <div class="card first-run-card">
+          <div class="ui-art ui-art--hero" aria-hidden="true">${ART.sleeping}</div>
           <div class="game-badge">MACHCHHAR</div>
           <h2 class="first-run-title">Dadaji ko mat jagao!</h2>
           <p class="subtitle">Mosquitoes want to bite sleeping Grandpa. You're <strong>Chhotu</strong> with a silent sniper rifle.</p>
@@ -492,11 +494,9 @@ export class UIController {
     const heartsEl = this.root.querySelector('#hud-hearts');
     const scoreEl = this.root.querySelector('#hud-score');
     const goalEl = this.root.querySelector('#hud-goal');
-    const mechEl = this.root.querySelector('#hud-mechanic');
     const comboEl = this.root.querySelector('#hud-combo');
     const bossWrap = this.root.querySelector('#hud-boss-wrap');
     const bossFill = this.root.querySelector('#hud-boss-fill') as HTMLElement | null;
-    const tagsEl = this.root.querySelector('#hud-tags');
 
     const isHunt = hud.playStyle === 'hunt3d' || this.activeMode === 'hunt3d';
     const isAny3d = isHunt || hud.playStyle === 'runner3d' || this.activeMode === 'runner3d';
@@ -584,7 +584,9 @@ export class UIController {
           ? `No bullets left. Use the bat`
           : hud.reloadMs > 0
             ? `Reloading · ${reserveTag}`
-            : `${clip}/${clipMax} · ${reserveTag}`;
+            : hud.racketMs > 0
+              ? `Zap ${Math.ceil(hud.racketMs / 1000)}s · ${reserveTag}`
+              : `${clip}/${clipMax} · ${reserveTag}`;
         ammoTextEl.classList.toggle('is-empty', noBullets);
         ammoTextEl.style.color = '';
       }
@@ -631,12 +633,6 @@ export class UIController {
         }
       }
     }
-    if (mechEl) {
-      const hintText = hud.radarText ?? hud.mechanicHint ?? '';
-      mechEl.textContent = hintText;
-      mechEl.classList.toggle('hidden', !hintText);
-      mechEl.classList.toggle('is-alert', Boolean(hud.chaserAlert) || (isHunt && (hud.bitesCount ?? 0) >= (hud.maxBites ?? 3) - 1));
-    }
     if (comboEl) {
       if (hud.combo >= 2) {
         const fever = hud.combo >= 5;
@@ -656,47 +652,10 @@ export class UIController {
         bossWrap.classList.add('hidden');
       }
     }
-    if (tagsEl) {
-      const tags: string[] = [];
-      if (hud.racketMs > 0) {
-        tags.push(`<span class="powerup-tag">Zap ${(hud.racketMs / 1000).toFixed(1)}s</span>`);
-      }
-      if (hud.coilMs > 0) {
-        tags.push(`<span class="powerup-tag">Coil ${(hud.coilMs / 1000).toFixed(1)}s</span>`);
-      }
-      if (hud.scoreMultiplier > 1) {
-        tags.push(`<span class="powerup-tag">${hud.scoreMultiplier}x score</span>`);
-      }
-      tagsEl.innerHTML = tags.join('');
-    }
-    const compassEl = this.root.querySelector('#hunt-compass') as HTMLElement | null;
-    if (compassEl) {
-      if (isHunt) {
-        const deg = hud.yawDeg ?? 0;
-        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-        const cardinal = dirs[Math.round(deg / 45) % 8];
-        const floorTag = hud.floorNum === 2 ? 'Roof' : 'Ground floor';
-        const zoneTag = hud.zoneOutside
-          ? ' · Outside the zone'
-          : hud.zoneRadius
-            ? ` · Zone ${hud.zoneRadius} m`
-            : '';
-        compassEl.textContent = `${floorTag} · ${cardinal} ${deg}°${zoneTag}`;
-        compassEl.classList.toggle('is-danger', Boolean(hud.zoneOutside));
-        compassEl.classList.remove('hidden');
-      } else {
-        compassEl.classList.add('hidden');
-      }
-    }
-    const killFeedEl = this.root.querySelector('#hunt-killfeed') as HTMLElement | null;
-    if (killFeedEl) {
-      if (isHunt && hud.killFeed) {
-        killFeedEl.textContent = hud.killFeed;
-        killFeedEl.classList.remove('hidden');
-      } else {
-        killFeedEl.classList.add('hidden');
-      }
-    }
+    // Outside the net zone: no text tag, the mini-map border and the screen edges turn red instead.
+    const outside = isHunt && Boolean(hud.zoneOutside);
+    this.root.querySelector('#hunt-minimap-wrap')?.classList.toggle('is-danger', outside);
+    this.root.querySelector('#hunt-zone-warn')?.classList.toggle('is-on', outside);
     const miniCanvas = this.root.querySelector('#hunt-minimap') as HTMLCanvasElement | null;
     if (miniCanvas && isHunt && hud.miniMap) {
       this.drawHuntMiniMap(miniCanvas, hud.miniMap);
@@ -1027,6 +986,11 @@ export class UIController {
   /** Clean 2-App Portal Launcher so both games feel like separate, uncluttered standalone apps. */
   private renderAppHub(): void {
     this.stopStaminaTicker();
+    // While the player reads the hub, compile the 3D games' shaders so their first level starts smoothly.
+    window.setTimeout(() => {
+      this.runner3dEngine?.prewarm();
+      this.hunt3dEngine?.prewarm();
+    }, 1500);
     this.currentScreen = 'hub';
     this.setActiveMode('sniper', false);
     this.updateTopBar();
@@ -1948,8 +1912,7 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop ui-scrim">
         <div class="card ui-sheet ui-result ui-lobby--${kind}">
-          <p class="ui-sheet-kicker">Out of energy</p>
-          <h2 class="ui-sheet-title">Rest a little, or refill now</h2>
+          ${sheetHead('energy', '<p class="ui-sheet-kicker">Out of energy</p><h2 class="ui-sheet-title">Rest a little, or refill now</h2>')}
           <p class="ui-sheet-sub">Your next energy bolt comes back in ${this.formatStaminaCountdown(stam.msUntilNext)}. Refill to play ${stepLabel} now, or play endless mode for free.</p>
           <div class="ui-result-actions">
             ${adManager.hasRewardedAd()
@@ -2301,19 +2264,16 @@ export class UIController {
         </div>
       </div>
       ${isHunt
-        ? `<div id="hunt-compass" class="hunt-compass">Ground floor · N 0°</div>
-           <div id="hunt-minimap-wrap" class="hunt-minimap-wrap" aria-label="Tactical Mini-Map">
+        ? `<div id="hunt-minimap-wrap" class="hunt-minimap-wrap" aria-label="Mini-map: you and the mosquitoes">
              <canvas id="hunt-minimap" width="96" height="96"></canvas>
            </div>
-           <div id="hunt-killfeed" class="hunt-killfeed hidden"></div>`
+           <div id="hunt-zone-warn" class="hunt-zone-warn" aria-hidden="true"></div>`
         : ''
       }
       <div class="hud-center-info">
-        <div id="hud-mechanic" class="hud-mechanic-pill ${this.activeMode === 'runner3d' ? 'hidden' : ''}"></div>
         <div id="hud-boss-wrap" class="boss-bar-wrap hidden">
           <div id="hud-boss-fill" class="boss-bar-fill" style="width:100%"></div>
         </div>
-        <div id="hud-tags" class="powerup-tags"></div>
       </div>
       <div class="hud-pubg-layer">
         ${isHunt
@@ -2456,8 +2416,7 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop ui-scrim">
         <div class="card ui-sheet ui-lobby--${kind}">
-          <p class="ui-sheet-kicker">Paused</p>
-          <h2 class="ui-sheet-title">${this.escapeHtml(t.pausedTitle)}</h2>
+          ${sheetHead('pause', `<p class="ui-sheet-kicker">Paused</p><h2 class="ui-sheet-title">${this.escapeHtml(t.pausedTitle)}</h2>`)}
           <p class="ui-sheet-sub">${this.escapeHtml(t.pausedSub)}</p>
           <button id="resume-btn" class="ui-btn ui-btn--${kind} ui-btn--play">${this.escapeHtml(this.plainLabel(t.resumeBtn))}</button>
           <div class="ui-lobby-secondary">
@@ -2539,11 +2498,10 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop ui-scrim">
         <div class="card ui-sheet ui-result ui-lobby--${kind}">
-          <div class="ui-result-head">
-            <p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p>
-            ${stars}
-          </div>
-          <h2 class="ui-sheet-title">${this.escapeHtml(curName)}</h2>
+          ${sheetHead(
+            kind === 'sleep' ? 'sleeping' : 'trophy',
+            `<div class="ui-result-head"><p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p>${stars}</div><h2 class="ui-sheet-title">${this.escapeHtml(curName)}</h2>`
+          )}
           <p class="ui-result-rank">Rank <strong style="color:${rankInfo.color}">${rank}</strong>, ${this.escapeHtml(rankInfo.title)}</p>
           ${extraWinNote ? `<p class="ui-result-note">${extraWinNote}</p>` : ''}
           <dl class="ui-facts">
@@ -2778,8 +2736,10 @@ export class UIController {
     this.root.innerHTML = `
       <div class="screen-backdrop ui-scrim">
         <div class="card ui-sheet ui-result ui-result--lost ui-lobby--${kind}">
-          <p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p>
-          <h2 class="ui-sheet-title">${this.escapeHtml(title)}</h2>
+          ${sheetHead(
+            woke ? 'awake' : timeUp ? 'pause' : outOfAmmo ? 'energy' : 'bitten',
+            `<p class="ui-sheet-kicker">${this.escapeHtml(kicker)}</p><h2 class="ui-sheet-title">${this.escapeHtml(title)}</h2>`
+          )}
           <p class="ui-sheet-sub">${this.escapeHtml(sub)}</p>
           <dl class="ui-facts">
             <div><dt>Score</dt><dd>${s.score.toLocaleString()}</dd></div>
