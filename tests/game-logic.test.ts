@@ -1441,3 +1441,45 @@ test('City map service (OpenStreetMap): offline falls back to the built-in city,
     globalThis.fetch = realFetch;
   }
 });
+
+
+test('Swarm Party engine: same seed gives every phone the same insects in the same order; new insects behave', async () => {
+  const { ARHuntEngine } = await import('../src/engine/ARHuntEngine');
+  const { arWaveAt } = await import('../src/engine/arMath');
+  const canvas = { clientWidth: 960, clientHeight: 540, width: 960, height: 540, addEventListener: () => {}, removeEventListener: () => {} } as unknown as HTMLCanvasElement;
+  const kills: Array<[string, number]> = [];
+  const make = () => new ARHuntEngine(canvas, { onHud: () => {}, onPopup: () => {}, onBite: () => {}, onShot: () => {}, onEnd: () => {}, onKill: (k, p) => kills.push([k, p]) });
+  type Bug = { kind: string; hp: number; yaw: number; elev: number; baseElev: number; dist: number };
+  const spawnOrder = (seed: number) => {
+    const e = make();
+    const ei = e as unknown as { bugs: Bug[]; spawnBug(kind: string): void; pickKind(w: unknown): string; rand: () => number };
+    e.start('hunt', seed);
+    const kinds: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const kind = ei.pickKind(arWaveAt(45));
+      ei.spawnBug(kind);
+      kinds.push(kind);
+    }
+    e.destroy();
+    return kinds;
+  };
+  const a = spawnOrder(2024);
+  assert.deepEqual(a, spawnOrder(2024), 'same seed, same swarm on every phone');
+  assert.notDeepEqual(a, spawnOrder(7), 'another match gets another swarm');
+  for (const insect of ['fly', 'moth', 'cockroach']) assert.ok(spawnOrder(2024).concat(spawnOrder(99), spawnOrder(5)).includes(insect), insect + ' joins the swarm');
+
+  const e = make();
+  const ei = e as unknown as { bugs: Bug[]; spawnBug(kind: string): void; placeBug(b: Bug): void };
+  e.start('hunt', 1);
+  ei.bugs = [];
+  ei.spawnBug('cockroach');
+  const roach = ei.bugs[0];
+  Object.assign(roach, { yaw: 0, elev: 0, baseElev: 0, dist: 2.2 });
+  ei.placeBug(roach);
+  e.fire();
+  assert.equal(roach.hp, 1, 'cockroaches take two hits');
+  e.fire();
+  assert.equal(ei.bugs.length, 0);
+  assert.deepEqual(kills.at(-1), ['cockroach', 250], 'the kill is reported for the party scoreboard');
+  e.destroy();
+});

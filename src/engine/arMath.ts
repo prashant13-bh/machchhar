@@ -80,6 +80,10 @@ export interface ArWave {
   approachSpeed: number;
   tankChance: number;
   singerChance: number;
+  /** Other insects that join the swarm as the round goes on. */
+  flyChance: number;
+  mothChance: number;
+  cockroachChance: number;
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -93,6 +97,9 @@ export function arWaveAt(elapsedSec: number): ArWave {
     approachSpeed: Number(lerp(0.12, 0.3, t).toFixed(3)),
     tankChance: Number(lerp(0, 0.24, t).toFixed(3)),
     singerChance: Number(lerp(0.12, 0.2, t).toFixed(3)),
+    flyChance: Number(lerp(0.1, 0.16, t).toFixed(3)),
+    mothChance: Number(lerp(0.14, 0.08, t).toFixed(3)),
+    cockroachChance: Number(lerp(0, 0.12, t).toFixed(3)),
   };
 }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { assetKit, createKitMosquito } from './AssetKit';
 import { computeComboMultiplier } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { INSECT_POINTS, seededRandom, type InsectKind } from './swarmParty';
 import {
   AR_BOSS_AT_SEC,
   AR_MAX_HEARTS,
@@ -10,6 +11,7 @@ import {
   deviceOrientationToQuaternion,
   edgeIndicator,
   isShotHit,
+  type ArWave,
   type EdgeArrow,
 } from './arMath';
 import { audioEngine } from '../services/AudioEngine';
@@ -24,7 +26,9 @@ import { nativeBridge } from '../services/NativeBridge';
  * One round is AR_ROUND_SEC long, with AR_MAX_HEARTS hearts and a King mosquito near the end.
  */
 
-type ArKind = 'normal' | 'singer' | 'tank' | 'boss';
+/** Mosquitoes use the Blender kit model; the other insects are built here. */
+type MosquitoKind = 'normal' | 'singer' | 'tank' | 'boss';
+type ArKind = InsectKind;
 
 interface ArBug {
   root: THREE.Group;
@@ -51,10 +55,16 @@ interface Spark {
 }
 
 const KIND_INFO: Record<ArKind, { scale: number; hp: number; points: number; radius: number; speedMul: number }> = {
-  normal: { scale: 0.42, hp: 1, points: 100, radius: 0.3, speedMul: 1 },
-  singer: { scale: 0.45, hp: 1, points: 150, radius: 0.32, speedMul: 1.15 },
-  tank: { scale: 0.52, hp: 2, points: 200, radius: 0.36, speedMul: 0.8 },
-  boss: { scale: 1.0, hp: 6, points: 600, radius: 0.62, speedMul: 0.55 },
+  normal: { scale: 0.42, hp: 1, points: INSECT_POINTS.normal, radius: 0.3, speedMul: 1 },
+  singer: { scale: 0.45, hp: 1, points: INSECT_POINTS.singer, radius: 0.32, speedMul: 1.15 },
+  tank: { scale: 0.52, hp: 2, points: INSECT_POINTS.tank, radius: 0.36, speedMul: 0.8 },
+  boss: { scale: 1.0, hp: 6, points: INSECT_POINTS.boss, radius: 0.62, speedMul: 0.55 },
+  // Housefly: small and fast, changes direction all the time.
+  fly: { scale: 0.32, hp: 1, points: INSECT_POINTS.fly, radius: 0.26, speedMul: 1.55 },
+  // Moth: big, slow and floaty: easy points.
+  moth: { scale: 0.55, hp: 1, points: INSECT_POINTS.moth, radius: 0.4, speedMul: 0.6 },
+  // Flying cockroach: tough shell (two hits), worth the most of the regular insects.
+  cockroach: { scale: 0.5, hp: 2, points: INSECT_POINTS.cockroach, radius: 0.36, speedMul: 0.9 },
 };
 
 const BITE_DISTANCE = 0.32;
@@ -114,6 +124,8 @@ export interface ArCallbacks {
   onBite(): void;
   onShot(hit: boolean): void;
   onEnd(summary: ArSummary): void;
+  /** Swarm Party: each kill is reported so the room scoreboard can count it. */
+  onKill?(insect: InsectKind, points: number): void;
 }
 
 let haloTexture: THREE.Texture | null | undefined;
@@ -141,13 +153,88 @@ let fallbackParts: {
   body: THREE.BufferGeometry;
   head: THREE.BufferGeometry;
   wing: THREE.BufferGeometry;
-  bodyMat: Record<ArKind, THREE.Material>;
+  bodyMat: Record<MosquitoKind, THREE.Material>;
   eyeMat: THREE.Material;
   wingMat: THREE.Material;
 } | null = null;
 
+type InsectModel = { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D };
+const insectMats = new Map<string, THREE.Material>();
+function insectMat(key: string, make: () => THREE.Material): THREE.Material {
+  let m = insectMats.get(key);
+  if (!m) {
+    m = make();
+    insectMats.set(key, m);
+  }
+  return m;
+}
+const insectGeo = {
+  sphere: new THREE.SphereGeometry(0.5, 14, 10),
+  wing: new THREE.CircleGeometry(0.5, 16),
+  stick: new THREE.CylinderGeometry(0.012, 0.012, 1, 4),
+};
+
+/** Housefly, moth or flying cockroach. Head points along +Z; wings lie over the back. Shared geometry and materials. */
+function buildInsect(kind: 'fly' | 'moth' | 'cockroach'): InsectModel {
+  const root = new THREE.Group();
+  const add = (mat: THREE.Material, geo: THREE.BufferGeometry, sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.Mesh => {
+    const m = new THREE.Mesh(geo, mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(x, y, z);
+    root.add(m);
+    return m;
+  };
+  const wingMat = (color: number, opacity: number) =>
+    insectMat(`wing-${color}-${opacity}`, () => new THREE.MeshStandardMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, roughness: 0.4 }));
+  let wingL: THREE.Mesh;
+  let wingR: THREE.Mesh;
+  if (kind === 'fly') {
+    const body = insectMat('fly-body', () => new THREE.MeshStandardMaterial({ color: 0x1f3d2b, metalness: 0.6, roughness: 0.35 }));
+    const eye = insectMat('fly-eye', () => new THREE.MeshStandardMaterial({ color: 0xb0122b, emissive: 0x5a0010, roughness: 0.3 }));
+    add(body, insectGeo.sphere, 0.6, 0.5, 1.0, 0, 0, -0.1);
+    add(body, insectGeo.sphere, 0.5, 0.45, 0.45, 0, 0.05, 0.45);
+    add(eye, insectGeo.sphere, 0.28, 0.32, 0.28, -0.18, 0.12, 0.55);
+    add(eye, insectGeo.sphere, 0.28, 0.32, 0.28, 0.18, 0.12, 0.55);
+    wingL = add(wingMat(0xdbeafe, 0.45), insectGeo.wing, 0.5, 1.0, 1, -0.38, 0.3, -0.15);
+    wingR = add(wingMat(0xdbeafe, 0.45), insectGeo.wing, 0.5, 1.0, 1, 0.38, 0.3, -0.15);
+  } else if (kind === 'moth') {
+    const body = insectMat('moth-body', () => new THREE.MeshStandardMaterial({ color: 0xa48a6a, roughness: 0.95 }));
+    const eye = insectMat('moth-eye', () => new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.4 }));
+    add(body, insectGeo.sphere, 0.42, 0.42, 1.1, 0, 0, 0);
+    add(eye, insectGeo.sphere, 0.16, 0.16, 0.16, -0.12, 0.08, 0.55);
+    add(eye, insectGeo.sphere, 0.16, 0.16, 0.16, 0.12, 0.08, 0.55);
+    for (const x of [-1, 1]) {
+      const antenna = add(body, insectGeo.stick, 1, 0.5, 1, x * 0.12, 0.28, 0.65);
+      antenna.rotation.set(0.7, 0, x * -0.4);
+    }
+    wingL = add(wingMat(0xd8c3a5, 0.95), insectGeo.wing, 1.25, 0.95, 1, -0.6, 0.18, 0);
+    wingR = add(wingMat(0xd8c3a5, 0.95), insectGeo.wing, 1.25, 0.95, 1, 0.6, 0.18, 0);
+  } else {
+    const shell = insectMat('roach-shell', () => new THREE.MeshStandardMaterial({ color: 0x5b2a12, roughness: 0.25, metalness: 0.2 }));
+    const leg = insectMat('roach-leg', () => new THREE.MeshStandardMaterial({ color: 0x2a140a, roughness: 0.6 }));
+    add(shell, insectGeo.sphere, 0.62, 0.32, 1.25, 0, 0, -0.05);
+    add(shell, insectGeo.sphere, 0.4, 0.28, 0.32, 0, 0.02, 0.62);
+    for (const x of [-1, 1]) {
+      const antenna = add(leg, insectGeo.stick, 1, 1.1, 1, x * 0.12, 0.18, 1.05);
+      antenna.rotation.set(1.25, 0, x * -0.35);
+      for (const z of [-0.3, 0.05, 0.35]) {
+        const l = add(leg, insectGeo.stick, 1.4, 0.45, 1.4, x * 0.38, -0.12, z);
+        l.rotation.z = x * 1.0;
+      }
+    }
+    wingL = add(wingMat(0x7c3a17, 0.75), insectGeo.wing, 0.55, 1.15, 1, -0.32, 0.22, -0.2);
+    wingR = add(wingMat(0x7c3a17, 0.75), insectGeo.wing, 0.55, 1.15, 1, 0.32, 0.22, -0.2);
+  }
+  wingL.rotation.x = -Math.PI / 2;
+  wingR.rotation.x = -Math.PI / 2;
+  root.traverse((o) => {
+    o.userData.arShared = true;
+  });
+  return { root, wingL, wingR };
+}
+
 /** Built-in mosquito for when the Blender kit is not loaded yet. Head points along +Z. */
-function buildFallbackMosquito(kind: ArKind): { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D } {
+function buildFallbackMosquito(kind: MosquitoKind): InsectModel {
   if (!fallbackParts) {
     fallbackParts = {
       body: new THREE.SphereGeometry(0.5, 12, 10),
@@ -233,6 +320,8 @@ export class ARHuntEngine {
   private dadaji: RunnerHeroRig | null = null;
   private readonly guardParts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
   private noise = 0;
+  /** Swarm decisions (which insect, where, how it drifts) use this; seeded in a party. */
+  private rand: () => number = Math.random;
   private wokeUp = false;
   private hudTimerSec = 0;
   private wingClock = 0;
@@ -392,9 +481,14 @@ export class ARHuntEngine {
     this.renderer?.setSize(w, h, false);
   }
 
-  start(mode: ArMode = this.mode): void {
+  /**
+   * Starts a round. With `seed` (Swarm Party) the swarm comes from a seeded random sequence, so
+   * every phone in the room gets the same insects at the same moments.
+   */
+  start(mode: ArMode = this.mode, seed?: number): void {
     this.clearBugs();
     this.mode = mode;
+    this.rand = seed === undefined ? Math.random : seededRandom(seed);
     this.noise = 0;
     this.wokeUp = false;
     if (mode === 'guard') {
@@ -489,7 +583,7 @@ export class ARHuntEngine {
 
     if (target.hp > 0) {
       audioEngine.playArmorBonk();
-      this.callbacks.onPopup({ text: target.kind === 'boss' ? 'King hit!' : 'Armour!', x: ndc.x, y: ndc.y, tone: 'armour' });
+      this.callbacks.onPopup({ text: target.kind === 'boss' ? 'King hit!' : target.kind === 'cockroach' ? 'Tough shell!' : 'Armour!', x: ndc.x, y: ndc.y, tone: 'armour' });
       this.emitHud();
       return;
     }
@@ -503,7 +597,14 @@ export class ARHuntEngine {
     audioEngine.playGunshot(true, this.combo);
     nativeBridge.haptic('hit');
     const label =
-      target.kind === 'boss' ? `King down! +${points}` : target.kind === 'singer' ? `Mic drop! +${points}` : `+${points}`;
+      target.kind === 'boss'
+        ? `King down! +${points}`
+        : target.kind === 'singer'
+          ? `Mic drop! +${points}`
+          : target.kind === 'cockroach'
+            ? `Cockroach! +${points}`
+            : `+${points}`;
+    this.callbacks.onKill?.(target.kind, points);
     this.callbacks.onPopup({ text: label, x: ndc.x, y: ndc.y, tone: target.kind === 'normal' ? 'hit' : 'bonus' });
     this.removeBug(target);
     this.emitHud();
@@ -520,7 +621,7 @@ export class ARHuntEngine {
     this.spawnTimerMs -= dt * 1000;
     const regular = this.bugs.filter((b) => b.kind !== 'boss').length;
     if (this.spawnTimerMs <= 0 && regular < wave.maxAlive) {
-      this.spawnBug(this.pickKind(wave.tankChance, wave.singerChance));
+      this.spawnBug(this.pickKind(wave));
       this.spawnTimerMs = wave.spawnEveryMs;
     }
     if (!this.bossSpawned && this.elapsed >= AR_BOSS_AT_SEC) {
@@ -547,6 +648,9 @@ export class ARHuntEngine {
       } else if (!b.diving) {
         b.dist -= wave.approachSpeed * info.speedMul * dt;
         b.yaw += b.yawDrift * dt;
+        // Flies twitch: their drift changes every frame. Plain Math.random on purpose: the shared
+        // seeded sequence is only for spawns, which happen in the same order on every phone.
+        if (b.kind === 'fly') b.yawDrift = Math.max(-1.3, Math.min(1.3, b.yawDrift + (Math.random() - 0.5) * dt * 9));
         if (b.dist <= DIVE_DISTANCE) b.diving = true;
       } else {
         b.dist -= wave.approachSpeed * 3.4 * dt;
@@ -729,17 +833,22 @@ export class ARHuntEngine {
     this.guardGroup = g;
   }
 
-  private pickKind(tankChance: number, singerChance: number): ArKind {
-    const r = Math.random();
-    if (r < tankChance) return 'tank';
-    if (r < tankChance + singerChance) return 'singer';
+  private pickKind(w: ArWave): ArKind {
+    const r = this.rand();
+    let edge = w.tankChance;
+    if (r < edge) return 'tank';
+    if (r < (edge += w.singerChance)) return 'singer';
+    if (r < (edge += w.flyChance)) return 'fly';
+    if (r < (edge += w.mothChance)) return 'moth';
+    if (r < (edge += w.cockroachChance)) return 'cockroach';
     return 'normal';
   }
 
   private spawnBug(kind: ArKind): void {
     const info = KIND_INFO[kind];
-    const kit = createKitMosquito(kind, info.scale);
-    const model = kit ?? buildFallbackMosquito(kind);
+    const isMosquito = kind === 'normal' || kind === 'singer' || kind === 'tank' || kind === 'boss';
+    const kit = isMosquito ? createKitMosquito(kind, info.scale) : null;
+    const model = kit ?? (isMosquito ? buildFallbackMosquito(kind) : buildInsect(kind));
     if (!kit) model.root.scale.setScalar(info.scale * 1.15);
     const halo = getHaloTexture();
     if (halo) {
@@ -755,10 +864,10 @@ export class ARHuntEngine {
     // Hunt: the first few, and the King, start in view; later ones come from all around the room.
     // Guard: they come at Dadaji from all sides, from above the bed.
     const guard = this.mode === 'guard';
-    const inView = this.spawnedCount < 3 || kind === 'boss' || Math.random() < 0.45;
+    const inView = this.spawnedCount < 3 || kind === 'boss' || this.rand() < 0.45;
     const spread = guard ? Math.PI : inView ? THREE.MathUtils.degToRad(32) : Math.PI;
-    const yaw = (guard ? this.viewYaw() + Math.PI : this.viewYaw()) + (Math.random() * 2 - 1) * spread;
-    const baseElev = guard ? 0.25 + Math.random() * 0.45 : kind === 'boss' ? 0.22 : -0.12 + Math.random() * 0.5;
+    const yaw = (guard ? this.viewYaw() + Math.PI : this.viewYaw()) + (this.rand() * 2 - 1) * spread;
+    const baseElev = guard ? 0.25 + this.rand() * 0.45 : kind === 'boss' ? 0.22 : -0.12 + this.rand() * 0.5;
     const bug: ArBug = {
       root: model.root,
       wingL: model.wingL,
@@ -768,9 +877,9 @@ export class ARHuntEngine {
       yaw,
       elev: baseElev,
       baseElev,
-      dist: kind === 'boss' ? 3.1 : 1.9 + Math.random() * 1.0,
-      yawDrift: (Math.random() * 2 - 1) * (kind === 'boss' ? 0.18 : 0.35),
-      bobPhase: Math.random() * Math.PI * 2,
+      dist: kind === 'boss' ? 3.1 : 1.9 + this.rand() * 1.0,
+      yawDrift: (this.rand() * 2 - 1) * (kind === 'boss' ? 0.18 : kind === 'fly' ? 0.8 : 0.35),
+      bobPhase: this.rand() * Math.PI * 2,
       diving: false,
       biteTimerSec: 0,
     };
@@ -790,7 +899,9 @@ export class ARHuntEngine {
     b.root.lookAt(this.center);
     // While buzzing around, turn partly sideways so the body and wings show; face the player on a dive.
     if (!b.diving) b.root.rotateY(0.75 + Math.sin(b.bobPhase * 0.5) * 0.45);
-    const flap = Math.sin(this.wingClock * 55 + b.bobPhase) * 0.6;
+    // Wing beats: moths flutter slowly and wide, flies buzz fast.
+    const beat = b.kind === 'moth' ? 16 : b.kind === 'fly' ? 80 : 55;
+    const flap = Math.sin(this.wingClock * beat + b.bobPhase) * (b.kind === 'moth' ? 0.9 : 0.6);
     b.wingL.rotation.z = flap;
     b.wingR.rotation.z = -flap;
   }
