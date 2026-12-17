@@ -1551,7 +1551,7 @@ export class UIController {
         <div class="card">
           <div class="game-badge">FIELD GUIDE</div>
           <h2>Mosquito Squad &amp; Gear</h2>
-          <p class="subtitle">Spot enemy traits &amp; power-ups before they wake Uncle.</p>
+          <p class="subtitle">Spot enemy traits &amp; power-ups before they wake Dadaji.</p>
           <div class="guide-modal-list">
             <div class="guide-row"><span>🦟</span><div><strong>Buzzer (100 pts)</strong><small>1 HP standard pest diving toward bed.</small></div></div>
             <div class="guide-row"><span>🎧</span><div><strong>DJ Singer (300 pts)</strong><small>Sings loud beats — blast mid-song for MIC DROP!</small></div></div>
@@ -2841,7 +2841,7 @@ export class UIController {
       });
       const res = await nativeBridge.shareStatusCard(
         blob,
-        `Machchhar took a selfie after waking Grandpa in ${s.levelName}! Can you save Uncle?`,
+        `Machchhar took a selfie after waking Grandpa in ${s.levelName}! Can you keep Dadaji asleep?`,
         duelUrl
       );
       telemetry.log('share_card', { mode: 'fail_9x16', result: res });

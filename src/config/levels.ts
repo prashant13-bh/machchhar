@@ -187,7 +187,7 @@ const HANDCRAFTED_LEVELS: LevelConfig[] = [
   {
     id: 1,
     name: 'Night 1: First Buzz',
-    subtitle: 'Aim directly at bugs & swat diving swarms before Uncle wakes!',
+    subtitle: 'Shoot the mosquitoes quietly before Dadaji wakes up!',
     twistLabel: '🎯 Classic Bedroom Snipe · Tap to Blast!',
     playStyle: 'sniper',
     mechanic: 'classic',

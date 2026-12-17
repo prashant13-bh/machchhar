@@ -202,7 +202,7 @@ const DEFAULT_SAVE: SaveData = {
   theme: 'dark',
   dailyStreak: 0,
   lastDailyClaimDate: '',
-  nickname: 'Uncle Guard',
+  nickname: 'Dadaji Guard',
   avatar: '🧔🏻',
   titleId: 'rookie',
   unlockedSkins: ['classic'],
@@ -312,7 +312,8 @@ export class StorageService {
         dailyStreak: safeInt(parsed.dailyStreak, 0, 0, 9999),
         clutchSaves: safeInt(parsed.clutchSaves, 0),
         nickname:
-          typeof parsed.nickname === 'string' && parsed.nickname.trim().length > 0
+          // 'Uncle Guard' was the old default nickname: move those players to the new default.
+          typeof parsed.nickname === 'string' && parsed.nickname.trim().length > 0 && parsed.nickname.trim() !== 'Uncle Guard'
             ? parsed.nickname.trim().slice(0, 16)
             : DEFAULT_SAVE.nickname,
         theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : fallbackTheme,

@@ -17,7 +17,7 @@ export function isFeverCombo(combo: number): boolean {
 }
 
 /**
- * Detects a "Clutch Save" — blasting a diving mosquito moments before it wakes Uncle.
+ * Detects a "Clutch Save" — blasting a diving mosquito moments before it bites Dadaji.
  * Near-miss saves trigger bonus dopamine & reward skilled reaction play.
  */
 export function isClutchSave(

@@ -14,7 +14,7 @@ import { UIController } from './ui/Screens';
 
 const BOOT_TIPS = [
   'Tip: Blast DJ Singers mid-song for an instant +300 MIC DROP!',
-  'Tip: Shoot diving mosquitoes right before Uncle wakes for +50 CLUTCH SAVE!',
+  'Tip: Shoot a diving mosquito just before it bites Dadaji for +50 CLUTCH SAVE!',
   'Tip: Chain 5 hits in a row to ignite FEVER MODE and earn bonus coins!',
   'Tip: Evasive Ninjas dodge red dots—lead your shot slightly ahead!',
 ];
@@ -40,7 +40,7 @@ async function runBootLoader(work: (setProgress: (pct: number, label: string) =>
   const startedAt = performance.now();
   setProgress(12, 'Preparing midnight room...');
   await work(setProgress);
-  setProgress(100, 'Ready to guard Uncle!');
+  setProgress(100, 'Ready to guard Dadaji!');
 
   // Ensure a crisp, intentional minimum display so launch feels cohesive without sluggishness
   const elapsed = performance.now() - startedAt;

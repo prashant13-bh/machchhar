@@ -409,7 +409,7 @@ test('GameEngine: clip reload, Zap infinite fire, and pause/resume lifecycle', (
 test('StorageService: Player Profile customization, Armory skins, and unlockable titles', () => {
   memStorage.clear();
   const s = new StorageService();
-  assert.equal(s.getData().nickname, 'Uncle Guard');
+  assert.equal(s.getData().nickname, 'Dadaji Guard');
   assert.equal(s.getData().equippedSkin, 'classic');
 
   s.updateProfile({ nickname: '  ChappalKing99  ', avatar: '🩴' });
@@ -438,6 +438,10 @@ test('StorageService: Player Profile customization, Armory skins, and unlockable
   assert.equal(reloaded.getData().nickname, 'ChappalKing99');
   assert.equal(reloaded.getData().equippedSkin, 'chappal');
   assert.equal(reloaded.getActiveTitleLabel(), 'Clutch Uncle');
+
+  // Players still on the old default nickname move to the new one; chosen nicknames are kept
+  reloaded.updateProfile({ nickname: 'Uncle Guard' });
+  assert.equal(new StorageService().getData().nickname, 'Dadaji Guard');
 });
 
 test('GameEngine: Boss Guard shield, Splitter mitosis, Gecko snack, and interactive Fan/Clock props', () => {
