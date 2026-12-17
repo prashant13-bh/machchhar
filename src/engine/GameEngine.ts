@@ -341,12 +341,7 @@ export class GameEngine {
     if (this.phase !== 'game_over') return;
     this.revivedUsed = true;
     // Refund the stamina spent on this run when player watches the Revive Ad
-    if (this.mode === 'campaign') {
-      const info = storage.getStaminaInfo();
-      if (info.stamina < info.max) {
-        storage.getData().stamina = Math.min(info.max, info.stamina + 1);
-      }
-    }
+    if (this.mode === 'campaign') storage.refundStaminaBolt();
     this.sleeper.hearts = Math.max(this.sleeper.hearts, Math.min(this.sleeper.maxHearts, extraHearts));
     this.sleeper.mood = 'sleeping';
     this.sleeper.moodTimerMs = 0;

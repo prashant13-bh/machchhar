@@ -1,18 +1,21 @@
 # Release notes
 
-## 1.1.0 (build 20), 14 December 2026
+## 1.1.0 (build 21), 16 December 2026
 
-File: `machchhar-v1.1.0-build20.aab` (signed with the upload key "Sleep Swatter").
+Build 21 replaces build 20 (never upload build 20 after this). It adds the rewarded ad unit "Munna".
+
+File: `machchhar-v1.1.0-build21.aab` (signed with the upload key "Sleep Swatter").
 
 ### Play Store "What's new" (English, under 500 characters)
 
 ```
-The whole game now plays in landscape, with new 3D worlds.
-• Sleep Watch: you are Chhotu with a silent rifle. Shoot quietly or Grandpa wakes up. Shoot coins to earn more bullets.
-• Night Run: 10 runs through gully markets, monsoon rain and neon bazaars. Dodge cows and autos, jump barricades and open manholes.
+The game now plays in landscape, with new 3D worlds.
+• Sleep Watch: you are Chhotu with a silent rifle. Shoot quietly or Grandpa wakes up. Shoot coins for more bullets.
+• Night Run: 10 runs through gully markets, monsoon rain and neon bazaars. Dodge cows and autos, jump barricades and manholes.
 • Mosquito Hunt: 10 night scenes, from a wedding lane to a power cut.
-• New 3D mosquitoes and street props.
+• New 3D mosquitoes and props.
 • Cleaner menus, results and controls.
+• Optional ads: double your coins or get a second chance.
 ```
 
 ### Full list of changes since 1.0.16
@@ -38,6 +41,11 @@ The whole game now plays in landscape, with new 3D worlds.
 **Mosquito Hunt (3D)**
 - 10 stages with their own look: dusk at the haveli, chai stall street, moonrise on the terrace, monsoon lane, blood moon, wedding lane with string lights, a power cut you play by torchlight, Diwali bazaar, a rooftop storm with lightning, and the final emperor's night.
 - New props: auto-rickshaw, charpai, desert cooler, water tank, tulsi planter, chai stall.
+
+**Optional reward ads**
+- Watch a short ad, only if you choose to, for: double coins after a win, +2 hearts or +10 bullets after a loss, a full energy refill, or a free booster.
+- If no ad is available, the button says so and nothing is lost.
+- The out-of-energy screen is restyled to match the new menus.
 
 **Mosquitoes**
 - New 3D mosquito models in both 3D games, with different colours for singers, tanks and bosses.

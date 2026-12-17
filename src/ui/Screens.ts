@@ -103,6 +103,7 @@ export class UIController {
   private pendingChallenge: ChallengeData | null = parseIncomingChallenge();
   private staminaTimerId: number | null = null;
   private toastTimerId: number | null = null;
+  private rewardedAdBusy = false;
 
   constructor(
     root: HTMLElement,
@@ -401,14 +402,18 @@ export class UIController {
   }
 
   showAchievementToast(badge: AchievementDef): void {
+    this.showToastNote(`Trophy unlocked: ${badge.title} (+10 coins)`);
+    this.updateTopBar();
+  }
+
+  private showToastNote(text: string): void {
     const toast = document.getElementById('achievement-toast');
     if (!toast) return;
     if (this.toastTimerId !== null) {
       clearTimeout(this.toastTimerId);
     }
-    toast.textContent = `Trophy Unlocked: ${badge.title} (+10 Coins)`;
+    toast.textContent = text;
     toast.classList.remove('hidden');
-    this.updateTopBar();
     this.toastTimerId = window.setTimeout(() => {
       toast.classList.add('hidden');
       this.toastTimerId = null;
@@ -835,12 +840,50 @@ export class UIController {
     }
   }
 
-  /** Drops leading emoji/arrows and shouting caps from translated labels: "▶ PLAY NIGHT" -> "Play night". */
+  /**
+   * Plays one rewarded ad at a time. The tapped button is locked and reads "Loading ad…" until the ad
+   * closes, so a second tap can't start a second ad and pay the reward twice.
+   * Returns null when another rewarded ad is already running (the tap is ignored).
+   */
+  private async watchRewardedAd(rewardLabel: string, btn: HTMLButtonElement | null): Promise<boolean | null> {
+    if (this.rewardedAdBusy) return null;
+    this.rewardedAdBusy = true;
+    const savedLabel = btn ? Array.from(btn.childNodes) : [];
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Loading ad…';
+    }
+    try {
+      return await adManager.showRewardedAd(rewardLabel);
+    } finally {
+      this.rewardedAdBusy = false;
+      if (btn?.isConnected) {
+        btn.disabled = false;
+        btn.replaceChildren(...savedLabel);
+      }
+    }
+  }
+
+  /** A rewarded ad could not load or was closed early: say so on the button, without blame. */
+  private showNoAdNote(selector: string): void {
+    const btn = this.root.querySelector(selector) as HTMLButtonElement | null;
+    if (!btn) return;
+    const label = btn.textContent ?? '';
+    btn.disabled = true;
+    btn.textContent = 'No ad right now';
+    window.setTimeout(() => {
+      if (!btn.isConnected) return;
+      btn.disabled = false;
+      btn.textContent = label;
+    }, 4000);
+  }
+
   private heartsHtml(on: number, max: number): string {
     const off = Math.max(0, max - on);
     return `<span class="hud-heart-row" aria-label="${on} of ${max} hearts"><span class="hud-heart-on">${'♥'.repeat(Math.max(0, on))}</span><span class="hud-heart-off">${'♥'.repeat(off)}</span></span>`;
   }
 
+  /** Drops leading emoji/arrows and shouting caps from translated labels: "▶ PLAY NIGHT" -> "Play night". */
   private plainLabel(label: string): string {
     const stripped = label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
     const isShouting = /^[\x20-\x7E]+$/.test(stripped) && /[A-Z]{3}/.test(stripped) && stripped === stripped.toUpperCase();
@@ -1244,15 +1287,15 @@ export class UIController {
         ? `<div class="booster-bar">
                   <button id="buy-racket-btn" class="booster-chip ${this.loadout.starterPowerUp === 'racket' ? 'active' : ''}">
                     <span>Zap racket</span>
-                    <small>${this.loadout.starterPowerUp === 'racket' ? 'Ready' : `${BOOSTER_COSTS.racket} coins`}</small>
+                    <small>${this.boosterChipNote('racket', this.loadout.starterPowerUp === 'racket')}</small>
                   </button>
                   <button id="buy-coil-btn" class="booster-chip ${this.loadout.starterPowerUp === 'coil' ? 'active' : ''}">
                     <span>Coil</span>
-                    <small>${this.loadout.starterPowerUp === 'coil' ? 'Ready' : `${BOOSTER_COSTS.coil} coins`}</small>
+                    <small>${this.boosterChipNote('coil', this.loadout.starterPowerUp === 'coil')}</small>
                   </button>
                   <button id="buy-heart-btn" class="booster-chip ${this.loadout.extraHeart ? 'active' : ''}">
                     <span>Extra heart</span>
-                    <small>${this.loadout.extraHeart ? 'Ready' : `${BOOSTER_COSTS.pillow} coins`}</small>
+                    <small>${this.boosterChipNote('pillow', Boolean(this.loadout.extraHeart))}</small>
                   </button>
                 </div>`
         : ''
@@ -1819,28 +1862,47 @@ export class UIController {
     });
   }
 
+  /**
+   * Small text under a booster chip. When the player can't afford it and an ad can pay for it,
+   * the chip says so up front, so tapping it is a clear choice to watch an ad (AdMob opt-in rule).
+   */
+  private boosterChipNote(kind: PowerUpKind, ready: boolean): string {
+    if (ready) return 'Ready';
+    const cost = BOOSTER_COSTS[kind];
+    if (storage.getData().coins < cost && adManager.hasRewardedAd()) return 'Free: watch ad';
+    return `${cost} coins`;
+  }
+
   private bindBoosterPurchase(selector: string, kind: PowerUpKind): void {
-    this.root.querySelector(selector)?.addEventListener('click', async () => {
+    this.root.querySelector(selector)?.addEventListener('click', async (ev) => {
       audioEngine.unlock();
       audioEngine.playUiClick();
       if (kind === 'pillow' && this.loadout.extraHeart) return;
       if (kind !== 'pillow' && this.loadout.starterPowerUp === kind) return;
 
-      const cost = BOOSTER_COSTS[kind];
-      if (storage.spendCoins(cost)) {
+      const equip = (): void => {
         audioEngine.playPowerUp(kind);
         if (kind === 'pillow') this.loadout.extraHeart = true;
         else this.loadout.starterPowerUp = kind;
         this.renderMenu();
+      };
+
+      const cost = BOOSTER_COSTS[kind];
+      if (storage.spendCoins(cost)) {
+        equip();
+        return;
+      }
+      if (!adManager.hasRewardedAd()) {
+        this.showToastNote(`You need ${cost} coins for this booster.`);
+        return;
+      }
+      const rewarded = await this.watchRewardedAd('Free Booster + 25 Coins', ev.currentTarget as HTMLButtonElement);
+      if (rewarded === null) return;
+      if (rewarded) {
+        storage.addCoins(25);
+        equip();
       } else {
-        const rewarded = await adManager.showRewardedAd('Free Booster + 25 Coins');
-        if (rewarded) {
-          storage.addCoins(25);
-          audioEngine.playPowerUp(kind);
-          if (kind === 'pillow') this.loadout.extraHeart = true;
-          else this.loadout.starterPowerUp = kind;
-          this.renderMenu();
-        }
+        this.showToastNote('No ad available right now. Try again in a minute.');
       }
     });
   }
@@ -1850,22 +1912,24 @@ export class UIController {
     const save = storage.getData();
     const stam = storage.getStaminaInfo();
 
+    const kind = gameKind === 'hunt' ? 'hunt' : gameKind === 'runner' ? 'run' : 'sleep';
+    const stepLabel = gameKind === 'hunt' ? `stage ${targetLevelId}` : gameKind === 'runner' ? `run ${targetLevelId}` : `night ${targetLevelId}`;
+    const canPayCoins = save.coins >= STAMINA_REFILL_COST;
     this.root.innerHTML = `
-      <div class="screen-backdrop">
-        <div class="card">
-          <div class="game-badge badge-danger">SLEEPY HANDS</div>
-          <h2>Out of Sleep Stamina</h2>
-          <p class="subtitle">
-            Next bolt regenerates in <strong>${this.formatStaminaCountdown(stam.msUntilNext)}</strong>.<br>
-            Refill instantly to tackle <strong>${gameKind === 'hunt' ? `Hunt ${targetLevelId}` : gameKind === 'runner' ? `Run ${targetLevelId}` : `Night ${targetLevelId}`}</strong>!
-          </p>
-          <div class="btn-stack">
-            ${adManager.hasRewardedAd() ? `<button id="refill-ad-btn" class="btn-reward">REFILL 5/5 STAMINA (WATCH AD)</button>` : ''}
-            <button id="refill-coins-btn" class="btn-primary" ${save.coins < STAMINA_REFILL_COST ? 'disabled' : ''}>
-              REFILL WITH ${STAMINA_REFILL_COST} COINS (You: ${save.coins})
-            </button>
-            <button id="nostam-endless-btn" class="btn-secondary">PLAY ENDLESS (FREE)</button>
-            <button id="nostam-back-btn" class="btn-secondary">← BACK</button>
+      <div class="screen-backdrop ui-scrim">
+        <div class="card ui-sheet ui-result ui-lobby--${kind}">
+          <p class="ui-sheet-kicker">Out of energy</p>
+          <h2 class="ui-sheet-title">Rest a little, or refill now</h2>
+          <p class="ui-sheet-sub">Your next energy bolt comes back in ${this.formatStaminaCountdown(stam.msUntilNext)}. Refill to play ${stepLabel} now, or play endless mode for free.</p>
+          <div class="ui-result-actions">
+            ${adManager.hasRewardedAd()
+              ? `<button id="refill-ad-btn" class="ui-btn ui-btn--${kind} ui-btn--play" type="button">Watch ad: full refill</button>
+                 <button id="refill-coins-btn" class="ui-btn ui-btn--ghost" type="button" ${canPayCoins ? '' : 'disabled'}>${STAMINA_REFILL_COST} coins (you have ${save.coins})</button>`
+              : `<button id="refill-coins-btn" class="ui-btn ui-btn--${kind} ui-btn--play" type="button" ${canPayCoins ? '' : 'disabled'}>Refill for ${STAMINA_REFILL_COST} coins (you have ${save.coins})</button>`}
+          </div>
+          <div class="ui-lobby-secondary">
+            <button id="nostam-endless-btn" class="ui-textbtn" type="button">Play endless (free)</button>
+            <button id="nostam-back-btn" class="ui-textbtn" type="button">Back</button>
           </div>
         </div>
       </div>
@@ -1873,11 +1937,17 @@ export class UIController {
 
     this.root.querySelector('#refill-ad-btn')?.addEventListener('click', async () => {
       audioEngine.playUiClick();
-      const ok = await adManager.showRewardedAd('Full 5/5 Sleep Stamina Refill');
+      const ok = await this.watchRewardedAd(
+        'Full 5/5 Sleep Stamina Refill',
+        this.root.querySelector('#refill-ad-btn') as HTMLButtonElement | null,
+      );
+      if (ok === null) return;
       if (ok) {
         storage.refillFullStamina();
         audioEngine.playPowerUp('pillow');
         this.tryLaunchCampaign(targetLevelId, gameKind);
+      } else {
+        this.showNoAdNote('#refill-ad-btn');
       }
     });
 
@@ -2533,7 +2603,8 @@ export class UIController {
     this.root.querySelector('#double-coins-btn')?.addEventListener('click', async () => {
       audioEngine.playUiClick();
       const btn = this.root.querySelector('#double-coins-btn') as HTMLButtonElement | null;
-      const rewarded = await adManager.showRewardedAd(`+${s.coinsEarned} Bonus Coins`);
+      const rewarded = await this.watchRewardedAd(`+${s.coinsEarned} Bonus Coins`, btn);
+      if (rewarded === null) return;
       if (rewarded) {
         storage.addCoins(s.coinsEarned);
         audioEngine.playPowerUp('pillow');
@@ -2542,6 +2613,8 @@ export class UIController {
           btn.disabled = true;
           btn.textContent = `+${s.coinsEarned} coins added`;
         }
+      } else {
+        this.showNoAdNote('#double-coins-btn');
       }
     });
 
@@ -2698,9 +2771,15 @@ export class UIController {
 
     this.root.querySelector('#revive-ad-btn')?.addEventListener('click', async () => {
       audioEngine.playUiClick();
-      const ok = await adManager.showRewardedAd(outOfAmmo ? '+10 Bullets & Zap' : 'Second Wind (+2 Hearts & Zap)');
+      const ok = await this.watchRewardedAd(
+        outOfAmmo ? '+10 Bullets & Zap' : 'Second Wind (+2 Hearts & Zap)',
+        this.root.querySelector('#revive-ad-btn') as HTMLButtonElement | null,
+      );
+      if (ok === null) return;
       if (ok) {
         this.activeEngine.revive(2);
+      } else {
+        this.showNoAdNote('#revive-ad-btn');
       }
     });
 

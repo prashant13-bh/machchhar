@@ -31,7 +31,7 @@ export const AD_CONFIG = {
     bannerFallback: 'ca-app-pub-4294909088049855/7667641872', // Approved Banner [1] automatic fill fallback
     interstitial: 'ca-app-pub-4294909088049855/8868202580', // Unit "Gilli" (Interstitial)
     nativeAdvanced: 'ca-app-pub-4294909088049855/7962315022', // Unit "Billi" (Native advanced)
-    rewarded: '', // Create a Rewarded Ad unit in AdMob & paste ID here to enable rewarded video ads
+    rewarded: 'ca-app-pub-4294909088049855/5282627435', // Unit "Munna" (Rewarded: double coins, revive, energy refill, free booster)
   } satisfies AdUnitSet,
 
   /** Minimum milliseconds between full-screen ads (frequent ads drive 1-star "too many ads" reviews). */

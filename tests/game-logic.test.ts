@@ -271,6 +271,15 @@ test('StorageService: defaults to dark theme, persists toggle, daily streak, and
   assert.equal(reloaded.computeDdaModifiers(2).statusLabel, 'Mercy');
   assert.equal(reloaded.getStaminaInfo().stamina, MAX_STAMINA - 2);
 
+  // Revive refund: gives one bolt back, is saved at once, and never goes over the maximum
+  reloaded.refundStaminaBolt();
+  assert.equal(new StorageService().getStaminaInfo().stamina, MAX_STAMINA - 1, 'refund is saved');
+  reloaded.refundStaminaBolt();
+  reloaded.refundStaminaBolt();
+  assert.equal(reloaded.getStaminaInfo().stamina, MAX_STAMINA, 'refund caps at max');
+  reloaded.consumeStaminaOnLoss(2, 50);
+  reloaded.consumeStaminaOnLoss(2, 50);
+
   // Stamina regeneration
   reloaded.getData().lastStaminaUpdatedAt = Date.now() - STAMINA_REGEN_MS * 2 - 500;
   assert.equal(reloaded.getStaminaInfo().stamina, MAX_STAMINA);
@@ -1068,6 +1077,15 @@ test('3D Home & Real City Hunt: World3DBuilder, CityBlueprint, Bite Limit (3/5),
   hInt.triggerGameOver('bites');
   assert.equal(lastLoseReason, 'bites');
 
+  // Verify HUD Customizer layout persistence & presets
+  const claw = storage.applyHudPreset('claw');
+  assert.ok(claw.shoot.yPct < 50, 'Claw preset puts fire button in upper zone');
+  storage.setHudLayout({ ...claw, shoot: { xPct: 45, yPct: 55, scale: 1.3, alpha: 0.75 } });
+  const loadedHud = storage.getHudLayout();
+  assert.equal(loadedHud.shoot.xPct, 45);
+  assert.equal(loadedHud.shoot.scale, 1.3);
+  storage.applyHudPreset('default');
+
   hunt.startCampaignLevel(1);
   hInt.timeLeftSec = 0.01;
   hInt.updateSimulation(0.05);
@@ -1096,4 +1114,36 @@ test('3D Home & Real City Hunt: World3DBuilder, CityBlueprint, Bite Limit (3/5),
     (rig.slashArcMesh.material as THREE.MeshBasicMaterial).opacity > 0.5,
     'Idle bat swing must make electric slashArcMesh visible'
   );
+});
+
+test('Rewarded ads: a second request while one is running is refused, so a reward is never paid twice', async () => {
+  const { adManager } = await import('../src/services/AdManager');
+  const w = globalThis.window as unknown as { adBreak?: (opts: Record<string, unknown>) => void };
+  let finishFirst: (() => void) | null = null;
+  let adsStarted = 0;
+  w.adBreak = (opts) => {
+    adsStarted += 1;
+    (opts.beforeReward as (show: () => void) => void)(() => {});
+    (opts.adViewed as () => void)();
+    finishFirst = opts.adBreakDone as () => void;
+  };
+  try {
+    const first = adManager.showRewardedAd('first tap');
+    // Without the guard the second call starts a second ad and never settles here, so cap the wait.
+    const second = await Promise.race([
+      adManager.showRewardedAd('second tap'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('still waiting: a second ad was started'), 300)),
+    ]);
+    assert.equal(second, false, 'second tap while the ad is loading is refused');
+    assert.equal(adsStarted, 1, 'only one ad was started');
+    assert.ok(finishFirst, 'first ad is running');
+    finishFirst!();
+    assert.equal(await first, true, 'first ad still pays its reward');
+    const next = adManager.showRewardedAd('later tap');
+    finishFirst!();
+    assert.equal(await next, true, 'a new ad can play once the first has closed');
+    assert.equal(adsStarted, 2);
+  } finally {
+    delete w.adBreak;
+  }
 });

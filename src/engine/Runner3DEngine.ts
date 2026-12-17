@@ -825,6 +825,8 @@ export class Runner3DEngine {
   revive(extraHearts = 2): void {
     if (this.phase !== 'game_over') return;
     this.revivedUsed = true;
+    // Refund the stamina spent on this run when player watches the Revive Ad
+    if (this.mode === 'campaign') storage.refundStaminaBolt();
     this.hearts = Math.min(this.maxHearts, extraHearts);
     this.shockwaveCharge = 100;
     this.bulletsRemaining += 10;

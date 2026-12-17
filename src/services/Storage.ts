@@ -422,6 +422,17 @@ export class StorageService {
     this.save();
   }
 
+  /** Gives back the bolt a lost campaign run cost, when the player revives that run with an ad. */
+  refundStaminaBolt(): void {
+    this.syncStaminaRegen();
+    if (this.data.stamina >= MAX_STAMINA) return;
+    this.data.stamina += 1;
+    if (this.data.stamina >= MAX_STAMINA) {
+      this.data.lastStaminaUpdatedAt = Date.now();
+    }
+    this.save();
+  }
+
   refillFullStamina(): void {
     this.data.stamina = MAX_STAMINA;
     this.data.lastStaminaUpdatedAt = Date.now();

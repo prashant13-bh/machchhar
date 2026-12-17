@@ -32,6 +32,8 @@ class AdManager {
   private interstitialPrepared = false;
   private preloadPromise: Promise<void> | null = null;
   private preloadRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True while a rewarded ad is loading or showing: a second request is refused so a reward can't be paid twice. */
+  private rewardedInFlight = false;
   private readonly isNative = Capacitor.isNativePlatform();
 
   async init(): Promise<void> {
@@ -333,6 +335,16 @@ class AdManager {
   }
 
   async showRewardedAd(rewardLabel: string): Promise<boolean> {
+    if (this.rewardedInFlight) return false;
+    this.rewardedInFlight = true;
+    try {
+      return await this.playRewardedAd(rewardLabel);
+    } finally {
+      this.rewardedInFlight = false;
+    }
+  }
+
+  private async playRewardedAd(rewardLabel: string): Promise<boolean> {
     if (this.isNative) {
       const ids = getActiveAndroidAdIds();
       if (!ids.rewarded) {
