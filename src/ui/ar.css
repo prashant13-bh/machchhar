@@ -290,3 +290,35 @@ body.ar-camera-on .ar-room { display: none; }
   .ar-fire.is-kick { animation: none; }
   .ar-layer.ar-bitten::after { animation-duration: 0.01s; }
 }
+
+/* ---------- Swarm Party ---------- */
+.ar-party { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.party-join { display: flex; flex-direction: column; gap: 10px; }
+.party-join[hidden], .ui-result-actions[hidden] { display: none; }
+.party-field { display: flex; flex-direction: column; gap: 4px; color: var(--ui-dim); font-size: 13px; font-weight: 600; flex: 1 1 auto; }
+.party-field input {
+  font: 700 17px/1.2 var(--ui-font);
+  color: var(--ui-text);
+  background: var(--ui-base);
+  border: 2px solid var(--ui-line);
+  border-radius: 10px;
+  padding: 10px 12px 8px;
+  min-height: 44px;
+}
+.party-field input:focus-visible { outline: 2px solid var(--ui-ar); outline-offset: 2px; }
+.party-join-row { display: flex; gap: 10px; align-items: flex-end; }
+.party-code { color: var(--ui-ar); letter-spacing: 4px; }
+.party-players, .party-podium { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.party-players li, .party-podium li {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--ui-raised); border-radius: 10px; padding: 8px 12px 6px; color: var(--ui-text); font-weight: 700;
+}
+.party-players li > span:first-child, .party-podium li > span:nth-child(2) { flex: 1 1 auto; }
+.party-podium li.is-you { outline: 2px solid var(--ui-ar); }
+.party-podium strong { font-size: 18px; }
+.party-podium small { color: var(--ui-dim); font-weight: 600; }
+.party-rank { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ui-line); font-weight: 800; }
+.party-podium li:first-child .party-rank { background: var(--ui-sleep); color: var(--ui-on-accent); }
+.party-team { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--ui-line); }
+.party-team--red { background: #e5484d; color: #fff; }
+.party-team--blue { background: #3b82f6; color: #fff; }

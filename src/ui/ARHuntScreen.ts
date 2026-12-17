@@ -5,6 +5,7 @@ import { nativeBridge } from '../services/NativeBridge';
 import { storage } from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
 import { sheetHead } from './art';
+import { PartyController } from './partyController';
 
 /**
  * Screens for AR Mosquito Hunt (camera mode): intro with the camera and safety notes, the in-game
@@ -20,11 +21,15 @@ export class ARHuntScreen {
   private hintTimer: number | null = null;
   /** Which camera game: guard sleeping Dadaji (default) or the free hunt. */
   private mode: ArMode = 'guard';
+  /** The intro choice: one of the solo games, or a Swarm Party with friends. */
+  private choice: ArMode | 'party' = 'guard';
+  private party: PartyController | null = null;
+  private partyTimer: number | null = null;
 
   private readonly onBack = (e: Event): void => {
     if (!this.layer) return;
     e.stopImmediatePropagation();
-    if (this.engine?.getPhase() === 'playing') this.pauseRound();
+    if (this.engine?.getPhase() === 'playing' && !this.party) this.pauseRound();
     else this.close();
   };
 
@@ -51,6 +56,7 @@ export class ARHuntScreen {
           <span class="ar-chip" data-ar="score"></span>
           <span class="ar-chip ar-noise hidden" data-ar="noise" role="meter" aria-label="Noise" aria-valuemin="0" aria-valuemax="100"><span>Noise</span><i><b data-ar="noise-fill"></b></i></span>
           <span class="ar-chip ar-combo hidden" data-ar="combo"></span>
+          <span class="ar-chip ar-party hidden" data-ar="party" aria-label="Party scoreboard"></span>
           <button class="ar-chip ar-pause" type="button" data-ar="pause" aria-label="Pause">Pause</button>
         </div>
         <div class="ar-boss hidden" data-ar="boss"><span>King mosquito</span><i><b data-ar="boss-fill"></b></i></div>
@@ -82,6 +88,10 @@ export class ARHuntScreen {
 
   close(): void {
     if (!this.layer) return;
+    this.party?.close();
+    this.party = null;
+    if (this.partyTimer !== null) window.clearInterval(this.partyTimer);
+    this.partyTimer = null;
     this.engine?.destroy();
     this.engine = null;
     this.stopCamera();
@@ -114,8 +124,9 @@ export class ARHuntScreen {
       <div class="card ui-sheet ui-lobby--ar ar-sheet">
         ${sheetHead('camera', '<p class="ui-sheet-kicker">New: camera mode</p><h2 class="ui-sheet-title">Mosquitoes in your room</h2>')}
         <div class="ui-seg ar-modes" role="radiogroup" aria-label="Camera game">
-          <button type="button" role="radio" data-ar-mode="guard" aria-checked="${this.mode === 'guard'}">Guard Dadaji</button>
-          <button type="button" role="radio" data-ar-mode="hunt" aria-checked="${this.mode === 'hunt'}">Free hunt</button>
+          <button type="button" role="radio" data-ar-mode="guard" aria-checked="${this.choice === 'guard'}">Guard Dadaji</button>
+          <button type="button" role="radio" data-ar-mode="hunt" aria-checked="${this.choice === 'hunt'}">Free hunt</button>
+          <button type="button" role="radio" data-ar-mode="party" aria-checked="${this.choice === 'party'}">Party with friends</button>
         </div>
         <p class="ui-sheet-sub" data-ar="mode-sub">${this.modeSummary()}</p>
         <ul class="ar-points">
@@ -123,9 +134,20 @@ export class ARHuntScreen {
           <li>Stay in one spot and keep clear of stairs and furniture while you turn.</li>
         </ul>
         ${best > 0 ? `<p class="ui-result-rank">Your best: <strong>${best.toLocaleString()}</strong></p>` : ''}
-        <div class="ui-result-actions">
+        <div class="ui-result-actions" data-ar="solo-actions" ${this.choice === 'party' ? 'hidden' : ''}>
           ${canUseCamera ? '<button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="start-camera">Start with camera</button>' : ''}
           <button class="ui-btn ${canUseCamera ? 'ui-btn--ghost' : 'ui-btn--ar ui-btn--play'}" type="button" data-ar="start-plain">Play without camera</button>
+        </div>
+        <div class="party-join" data-ar="party-actions" ${this.choice === 'party' ? '' : 'hidden'}>
+          <label class="party-field"><span>Your name</span><input data-ar="party-name" maxlength="16" autocomplete="nickname" value="${storage.getData().nickname.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)}"></label>
+          <div class="ui-result-actions">
+            <button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="party-create">Create a room</button>
+          </div>
+          <div class="party-join-row">
+            <label class="party-field"><span>Friend's room code</span><input data-ar="party-code" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD"></label>
+            <button class="ui-btn ui-btn--ghost" type="button" data-ar="party-join">Join</button>
+          </div>
+          <p class="ui-result-next hidden" data-ar="party-error" role="alert"></p>
         </div>
         <div class="ui-lobby-secondary">
           <button class="ui-textbtn" type="button" data-ar="back">Back</button>
@@ -135,21 +157,109 @@ export class ARHuntScreen {
     this.layer?.querySelectorAll<HTMLButtonElement>('[data-ar-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         audioEngine.playUiClick();
-        this.mode = btn.dataset.arMode === 'hunt' ? 'hunt' : 'guard';
+        const picked = btn.dataset.arMode;
+        this.choice = picked === 'hunt' || picked === 'party' ? picked : 'guard';
+        if (this.choice !== 'party') this.mode = this.choice;
+        this.el('solo-actions')?.toggleAttribute('hidden', this.choice === 'party');
+        this.el('party-actions')?.toggleAttribute('hidden', this.choice !== 'party');
         this.layer?.querySelectorAll('[data-ar-mode]').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
         const sub = this.el('mode-sub');
         if (sub) sub.textContent = this.modeSummary();
       });
     });
+    this.el('party-create')?.addEventListener('click', () => void this.openParty(null));
+    this.el('party-join')?.addEventListener('click', () => void this.openParty(this.el<HTMLInputElement>('party-code')?.value ?? ''));
     this.el('start-camera')?.addEventListener('click', () => void this.begin(true));
     this.el('start-plain')?.addEventListener('click', () => void this.begin(false));
     this.el('back')?.addEventListener('click', () => this.close());
   }
 
   private modeSummary(): string {
+    if (this.choice === 'party') {
+      return 'Play with friends in the same room. Each of you holds a phone: everyone joins one room code and shoots the same swarm of mosquitoes and insects at the same time. Most points in 60 seconds wins, or play in two teams.';
+    }
     return this.mode === 'guard'
       ? `Dadaji is asleep on a charpai in your room. Mosquitoes fly at him from all sides: turn your phone to find them and tap to shoot. Missed shots are loud, so too many wake him up. One round is ${AR_ROUND_SEC} seconds; three bites and it is over.`
       : `Mosquitoes fly all around you in your room. Turn your phone to find them and tap to shoot. One round is ${AR_ROUND_SEC} seconds. Three bites and the round is over.`;
+  }
+
+  /** Create (code null) or join a Swarm Party room, then show its lobby. */
+  private async openParty(code: string | null): Promise<void> {
+    audioEngine.unlock();
+    audioEngine.playUiClick();
+    const name = (this.el<HTMLInputElement>('party-name')?.value ?? '').trim() || 'Player';
+    const err = this.el('party-error');
+    const party = new PartyController({
+      setSheet: (html) => this.setSheet(html),
+      query: (sel) => this.layer?.querySelector(sel) ?? null,
+      beginRound: (seed) => void this.beginPartyRound(seed),
+      partyChanged: () => this.renderPartyChip(),
+      leaveParty: () => {
+        this.party = null;
+        this.showIntro();
+      },
+    });
+    try {
+      if (code === null) await party.create(name);
+      else {
+        if (!/^[A-Za-z]{4}$/.test(code.trim())) throw new Error('Room codes are four letters, like ABCD.');
+        await party.join(code, name);
+      }
+    } catch (e) {
+      if (err) {
+        err.textContent =
+          e instanceof Error && e.message.startsWith('Room codes')
+            ? e.message
+            : 'No open room has that code. Check the letters with your friend. (This test version connects tabs of one browser only.)';
+        err.classList.remove('hidden');
+      }
+      party.close();
+      return;
+    }
+    this.party = party;
+    party.renderLobby();
+  }
+
+  private async beginPartyRound(seed: number): Promise<void> {
+    this.mode = 'hunt';
+    this.cameraNote = '';
+    const ok = await this.startCamera();
+    if (!ok) this.cameraNote = 'The camera is off, so you are playing in a dark room.';
+    if (!this.layer) return;
+    this.startRound(seed);
+  }
+
+  private renderPartyChip(): void {
+    const chip = this.el('party');
+    if (!chip) return;
+    const on = Boolean(this.party?.inMatch);
+    chip.classList.toggle('hidden', !on);
+    if (on && this.party) chip.textContent = this.party.scoreboardText();
+  }
+
+  /** My round ended (time or bites): show the room's standings, final once the room timer runs out. */
+  private showPartyResults(): void {
+    const party = this.party;
+    if (!party) return;
+    this.layer?.querySelector('.ar-hud')?.classList.add('hidden');
+    const render = () => {
+      const final = party.timeLeftMs() <= 0;
+      this.setSheet(party.resultsHtml(final));
+      this.layer?.querySelector('[data-party="done"]')?.addEventListener('click', () => {
+        party.close();
+        this.party = null;
+        if (this.partyTimer !== null) window.clearInterval(this.partyTimer);
+        this.partyTimer = null;
+        this.showIntro();
+      });
+      if (final && this.partyTimer !== null) {
+        window.clearInterval(this.partyTimer);
+        this.partyTimer = null;
+      }
+    };
+    render();
+    if (this.partyTimer !== null) window.clearInterval(this.partyTimer);
+    this.partyTimer = window.setInterval(render, 1000);
   }
 
   private async begin(useCamera: boolean): Promise<void> {
@@ -198,16 +308,20 @@ export class ARHuntScreen {
     document.body.classList.remove('ar-camera-on');
   }
 
-  private startRound(): void {
+  private startRound(seed?: number): void {
     if (!this.layer) return;
     const canvas = this.layer.querySelector('.ar-canvas') as HTMLCanvasElement;
     if (!this.engine) {
       this.engine = new ARHuntEngine(canvas, {
         onHud: (h) => this.renderHud(h),
         onPopup: (p) => this.showPopup(p),
-        onBite: () => this.flashBite(),
+        onBite: () => {
+          this.flashBite();
+          this.party?.reportBite();
+        },
         onShot: (hit) => this.kickFire(hit),
-        onEnd: (s) => this.showResults(s),
+        onEnd: (s) => (this.party ? this.showPartyResults() : this.showResults(s)),
+        onKill: (insect, points) => this.party?.reportKill(insect, points),
       });
     }
     this.setSheet('');
@@ -215,8 +329,10 @@ export class ARHuntScreen {
     const popups = this.el('popups');
     if (popups) popups.innerHTML = '';
     this.engine.resize();
-    this.engine.start(this.mode);
-    telemetry.log('ar_start', { camera: Boolean(this.stream), mode: this.mode });
+    this.engine.start(this.mode, seed);
+    this.el('pause')?.toggleAttribute('hidden', Boolean(this.party)); // the room clock doesn't stop
+    this.renderPartyChip();
+    telemetry.log('ar_start', { camera: Boolean(this.stream), mode: this.party ? 'party' : this.mode });
     this.showHint();
   }
 
