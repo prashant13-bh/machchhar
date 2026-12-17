@@ -14,6 +14,7 @@ import {
   computeWinningRank,
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { RUNNER_CAM, shoulderCameraPose, smoothFactor } from './chaseCamera';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 import { assetKit, createKitMosquito } from './AssetKit';
 import { buildSkyDome, disposeSkyDome } from './SkyDome';
@@ -99,7 +100,9 @@ export class Runner3DEngine {
 
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 160);
+  private camera = new THREE.PerspectiveCamera(RUNNER_CAM.fov, 16 / 9, 0.1, 160);
+  /** Next run frame places the shoulder camera directly (after the menu showcase or a new run). */
+  private camSnap = true;
   private raycaster = new THREE.Raycaster();
   private textures: RunnerWorldTextureSet | null = null;
 
@@ -1113,6 +1116,7 @@ export class Runner3DEngine {
   }
 
   private resetRun(options?: StartRunOptions): void {
+    this.camSnap = true;
     this.clearEntities();
     this.setHeroCharacter(storage.getSelectedCharacter());
     this.maxHearts = this.level.maxHearts + (options?.extraHeart ? 1 : 0);
@@ -1536,6 +1540,7 @@ export class Runner3DEngine {
     const camDrift = Math.sin(this.elapsedSec * 0.5) * 0.35;
     this.camera.position.set(1.5 + camDrift, 2.05, 4.65);
     this.camera.lookAt(0, 1.32, -1.8);
+    this.camSnap = true;
   }
 
   private scrollEnvironment(dt: number, speed: number): void {
@@ -1664,10 +1669,16 @@ export class Runner3DEngine {
       shockwaveReady: this.shockwaveCharge >= 100,
     });
 
-    // Camera chase
-    const strideBob = this.jumpY > 0.05 ? 0 : Math.abs(Math.sin(this.elapsedSec * 13.5)) * 0.065;
-    this.camera.position.set(this.playerX * 0.52, 3.6 + strideBob + this.jumpY * 0.42, 6.1);
-    this.camera.lookAt(this.playerX * 0.34, 1.38 + this.jumpY * 0.22, -12);
+    // PUBG-style chase camera over the hero's left shoulder (src/engine/chaseCamera.ts),
+    // following lane changes smoothly, with a light running bob and a lift on jumps.
+    const strideBob = this.jumpY > 0.05 ? 0 : Math.abs(Math.sin(this.elapsedSec * 13.5)) * 0.05;
+    const pose = shoulderCameraPose({ x: this.playerX, y: 0, z: 0 }, 0, 0, RUNNER_CAM);
+    const follow = this.camSnap ? 1 : smoothFactor(dt, 9);
+    this.camSnap = false;
+    this.camera.position.x += (pose.position.x - this.camera.position.x) * follow;
+    this.camera.position.y = pose.position.y + strideBob + this.jumpY * 0.42;
+    this.camera.position.z = pose.position.z;
+    this.camera.lookAt(this.camera.position.x - pose.position.x + pose.target.x, pose.target.y + this.jumpY * 0.22, pose.target.z);
 
     this.scrollEnvironment(dt, this.runSpeed);
 

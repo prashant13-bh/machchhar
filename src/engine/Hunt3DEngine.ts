@@ -17,6 +17,7 @@ import {
   computeWinningRank,
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { HUNT_CAM, HUNT_CAM_ADS, boomFractionClear, shoulderCameraPose, smoothFactor } from './chaseCamera';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 import {
   buildRealCityWorld,
@@ -119,6 +120,8 @@ export class Hunt3DEngine {
   // Combat, Weapons, ADS Scope & net zone
   private weaponKind: 'blaster' | 'shotgun' | 'carbine' = 'blaster';
   private adsZoom = false;
+  /** Next gameplay frame places the shoulder camera directly (after the menu showcase or a revive). */
+  private camSnap = true;
   private swingTimer = 0;
   private swingCooldown = 0;
   private shootRecoil = 0;
@@ -996,6 +999,7 @@ export class Hunt3DEngine {
   }
 
   private resetRun(stageId: number, options?: StartRunOptions): void {
+    this.camSnap = true;
     this.clearEntities();
     this.setHeroCharacter(storage.getSelectedCharacter());
     this.loadWorldForStage(stageId);
@@ -1335,6 +1339,7 @@ export class Hunt3DEngine {
     const camZ = start.z + Math.cos(orbitAngle) * 3.35;
     this.camera.position.set(camX, start.y + 2.15, camZ);
     this.camera.lookAt(start.x - Math.sin(orbitAngle) * 2.5, start.y + 1.38, start.z - Math.cos(orbitAngle) * 2.5);
+    this.camSnap = true;
   }
 
   private updateSimulation(dt: number): void {
@@ -1397,7 +1402,7 @@ export class Hunt3DEngine {
     const airHeight = Math.max(0, this.playerY - baseFloorY);
 
     // Smooth ADS Scope FOV transition
-    const desiredFov = this.adsZoom ? 42 : 64;
+    const desiredFov = (this.adsZoom ? HUNT_CAM_ADS : HUNT_CAM).fov;
     if (Math.abs(this.camera.fov - desiredFov) > 0.25) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, Math.min(1, dt * 12));
       this.camera.updateProjectionMatrix();
@@ -1496,22 +1501,27 @@ export class Hunt3DEngine {
       shockwaveReady: this.batChargePct >= 100,
     });
 
-    // Third-person over-shoulder Camera with 2F height support & wall clamping
-    const camPull = this.adsZoom ? 2.25 : 3.4;
-    const sinY = Math.sin(this.yaw);
-    const cosY = Math.cos(this.yaw);
-    let desiredCamX = this.playerX + sinY * camPull + cosY * 0.72;
-    let desiredCamZ = this.playerZ + cosY * camPull - sinY * 0.72;
-    const desiredCamY = 2.08 + this.playerY - this.pitch * 1.6;
+    // PUBG-style camera over the hero's left shoulder (src/engine/chaseCamera.ts): closer when aiming,
+    // pulled in front of walls so it never ends up inside a room's wall, and smoothed.
+    const camCfg = this.adsZoom ? HUNT_CAM_ADS : HUNT_CAM;
+    const pose = shoulderCameraPose({ x: this.playerX, y: this.playerY, z: this.playerZ }, this.yaw, this.pitch, camCfg);
+    const cam = pose.position;
     if (this.worldData) {
-      desiredCamX = THREE.MathUtils.clamp(desiredCamX, this.worldData.bounds.minX - 0.1, this.worldData.bounds.maxX + 0.1);
-      desiredCamZ = THREE.MathUtils.clamp(desiredCamZ, this.worldData.bounds.minZ - 0.1, this.worldData.bounds.maxZ + 0.1);
+      const pivot = { x: this.playerX, y: this.playerY + 1.6, z: this.playerZ };
+      const boom = boomFractionClear(pivot, cam, this.worldData.colliders);
+      cam.x = pivot.x + (cam.x - pivot.x) * boom;
+      cam.y = pivot.y + (cam.y - pivot.y) * boom;
+      cam.z = pivot.z + (cam.z - pivot.z) * boom;
+      cam.x = THREE.MathUtils.clamp(cam.x, this.worldData.bounds.minX - 0.1, this.worldData.bounds.maxX + 0.1);
+      cam.z = THREE.MathUtils.clamp(cam.z, this.worldData.bounds.minZ - 0.1, this.worldData.bounds.maxZ + 0.1);
     }
-    this.camera.position.set(desiredCamX, Math.max(baseFloorY + 1.2, desiredCamY), desiredCamZ);
-    const lookX = this.playerX - sinY * 18;
-    const lookZ = this.playerZ - cosY * 18;
-    const lookY = 1.55 + this.playerY + this.pitch * 10;
-    this.camera.lookAt(lookX, lookY, lookZ);
+    cam.y = Math.max(baseFloorY + 1.15, cam.y);
+    const follow = this.camSnap ? 1 : smoothFactor(dt, 16);
+    this.camSnap = false;
+    this.camera.position.x += (cam.x - this.camera.position.x) * follow;
+    this.camera.position.y += (cam.y - this.camera.position.y) * follow;
+    this.camera.position.z += (cam.z - this.camera.position.z) * follow;
+    this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
 
     // Spawn bugs up to stage concurrency
     this.spawnTimer -= dt;
