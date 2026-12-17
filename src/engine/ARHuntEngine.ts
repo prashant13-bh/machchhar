@@ -3,6 +3,7 @@ import { assetKit, createKitMosquito } from './AssetKit';
 import { computeComboMultiplier } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
 import { buildZapperRifle } from './arRifle';
+import { buildDetailedInsect, type InsectModel } from './arInsects';
 import { applyNightEnvironment } from './PostFX';
 import { INSECT_POINTS, seededRandom, type InsectKind } from './swarmParty';
 import {
@@ -176,81 +177,6 @@ let fallbackParts: {
   eyeMat: THREE.Material;
   wingMat: THREE.Material;
 } | null = null;
-
-type InsectModel = { root: THREE.Group; wingL: THREE.Object3D; wingR: THREE.Object3D };
-const insectMats = new Map<string, THREE.Material>();
-function insectMat(key: string, make: () => THREE.Material): THREE.Material {
-  let m = insectMats.get(key);
-  if (!m) {
-    m = make();
-    insectMats.set(key, m);
-  }
-  return m;
-}
-const insectGeo = {
-  sphere: new THREE.SphereGeometry(0.5, 14, 10),
-  wing: new THREE.CircleGeometry(0.5, 16),
-  stick: new THREE.CylinderGeometry(0.012, 0.012, 1, 4),
-};
-
-/** Housefly, moth or flying cockroach. Head points along +Z; wings lie over the back. Shared geometry and materials. */
-function buildInsect(kind: 'fly' | 'moth' | 'cockroach'): InsectModel {
-  const root = new THREE.Group();
-  const add = (mat: THREE.Material, geo: THREE.BufferGeometry, sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.Mesh => {
-    const m = new THREE.Mesh(geo, mat);
-    m.scale.set(sx, sy, sz);
-    m.position.set(x, y, z);
-    root.add(m);
-    return m;
-  };
-  const wingMat = (color: number, opacity: number) =>
-    insectMat(`wing-${color}-${opacity}`, () => new THREE.MeshStandardMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, roughness: 0.4 }));
-  let wingL: THREE.Mesh;
-  let wingR: THREE.Mesh;
-  if (kind === 'fly') {
-    const body = insectMat('fly-body', () => new THREE.MeshStandardMaterial({ color: 0x1f3d2b, metalness: 0.6, roughness: 0.35 }));
-    const eye = insectMat('fly-eye', () => new THREE.MeshStandardMaterial({ color: 0xb0122b, emissive: 0x5a0010, roughness: 0.3 }));
-    add(body, insectGeo.sphere, 0.6, 0.5, 1.0, 0, 0, -0.1);
-    add(body, insectGeo.sphere, 0.5, 0.45, 0.45, 0, 0.05, 0.45);
-    add(eye, insectGeo.sphere, 0.28, 0.32, 0.28, -0.18, 0.12, 0.55);
-    add(eye, insectGeo.sphere, 0.28, 0.32, 0.28, 0.18, 0.12, 0.55);
-    wingL = add(wingMat(0xdbeafe, 0.45), insectGeo.wing, 0.5, 1.0, 1, -0.38, 0.3, -0.15);
-    wingR = add(wingMat(0xdbeafe, 0.45), insectGeo.wing, 0.5, 1.0, 1, 0.38, 0.3, -0.15);
-  } else if (kind === 'moth') {
-    const body = insectMat('moth-body', () => new THREE.MeshStandardMaterial({ color: 0xa48a6a, roughness: 0.95 }));
-    const eye = insectMat('moth-eye', () => new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.4 }));
-    add(body, insectGeo.sphere, 0.42, 0.42, 1.1, 0, 0, 0);
-    add(eye, insectGeo.sphere, 0.16, 0.16, 0.16, -0.12, 0.08, 0.55);
-    add(eye, insectGeo.sphere, 0.16, 0.16, 0.16, 0.12, 0.08, 0.55);
-    for (const x of [-1, 1]) {
-      const antenna = add(body, insectGeo.stick, 1, 0.5, 1, x * 0.12, 0.28, 0.65);
-      antenna.rotation.set(0.7, 0, x * -0.4);
-    }
-    wingL = add(wingMat(0xd8c3a5, 0.95), insectGeo.wing, 1.25, 0.95, 1, -0.6, 0.18, 0);
-    wingR = add(wingMat(0xd8c3a5, 0.95), insectGeo.wing, 1.25, 0.95, 1, 0.6, 0.18, 0);
-  } else {
-    const shell = insectMat('roach-shell', () => new THREE.MeshStandardMaterial({ color: 0x5b2a12, roughness: 0.25, metalness: 0.2 }));
-    const leg = insectMat('roach-leg', () => new THREE.MeshStandardMaterial({ color: 0x2a140a, roughness: 0.6 }));
-    add(shell, insectGeo.sphere, 0.62, 0.32, 1.25, 0, 0, -0.05);
-    add(shell, insectGeo.sphere, 0.4, 0.28, 0.32, 0, 0.02, 0.62);
-    for (const x of [-1, 1]) {
-      const antenna = add(leg, insectGeo.stick, 1, 1.1, 1, x * 0.12, 0.18, 1.05);
-      antenna.rotation.set(1.25, 0, x * -0.35);
-      for (const z of [-0.3, 0.05, 0.35]) {
-        const l = add(leg, insectGeo.stick, 1.4, 0.45, 1.4, x * 0.38, -0.12, z);
-        l.rotation.z = x * 1.0;
-      }
-    }
-    wingL = add(wingMat(0x7c3a17, 0.75), insectGeo.wing, 0.55, 1.15, 1, -0.32, 0.22, -0.2);
-    wingR = add(wingMat(0x7c3a17, 0.75), insectGeo.wing, 0.55, 1.15, 1, 0.32, 0.22, -0.2);
-  }
-  wingL.rotation.x = -Math.PI / 2;
-  wingR.rotation.x = -Math.PI / 2;
-  root.traverse((o) => {
-    o.userData.arShared = true;
-  });
-  return { root, wingL, wingR };
-}
 
 /** Built-in mosquito for when the Blender kit is not loaded yet. Head points along +Z. */
 function buildFallbackMosquito(kind: MosquitoKind): InsectModel {
@@ -924,7 +850,7 @@ export class ARHuntEngine {
     const info = KIND_INFO[kind];
     const isMosquito = kind === 'normal' || kind === 'singer' || kind === 'tank' || kind === 'boss';
     const kit = isMosquito ? createKitMosquito(kind, info.scale) : null;
-    const model = kit ?? (isMosquito ? buildFallbackMosquito(kind) : buildInsect(kind));
+    const model = kit ?? (isMosquito ? buildFallbackMosquito(kind) : buildDetailedInsect(kind));
     if (!kit) model.root.scale.setScalar(info.scale * 1.15);
     const halo = getHaloTexture();
     if (halo) {
