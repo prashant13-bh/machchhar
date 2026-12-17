@@ -17,6 +17,7 @@ import {
   computeWinningRank,
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { PostFX } from './PostFX';
 import { HUNT_CAM, HUNT_CAM_ADS, boomFractionClear, shoulderCameraPose, smoothFactor } from './chaseCamera';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 import {
@@ -122,6 +123,8 @@ export class Hunt3DEngine {
   private adsZoom = false;
   /** Next gameplay frame places the shoulder camera directly (after the menu showcase or a revive). */
   private camSnap = true;
+  /** Bloom + film grade; switches itself off on slow phones. */
+  private postFx: PostFX | null = null;
   private swingTimer = 0;
   private swingCooldown = 0;
   private shootRecoil = 0;
@@ -282,6 +285,7 @@ export class Hunt3DEngine {
         // Safe fallback if PMREM isn't supported in headless renderer
       }
       this.renderer = r;
+      this.postFx = new PostFX(r, this.scene, this.camera, 0.5);
     } catch {
       this.renderer = null;
     }
@@ -638,6 +642,7 @@ export class Hunt3DEngine {
     if (this.renderer) {
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
+      this.postFx?.setSize(w, h, dpr);
     }
   }
 
@@ -1000,6 +1005,7 @@ export class Hunt3DEngine {
 
   private resetRun(stageId: number, options?: StartRunOptions): void {
     this.camSnap = true;
+    this.postFx?.rewatch();
     this.clearEntities();
     this.setHeroCharacter(storage.getSelectedCharacter());
     this.loadWorldForStage(stageId);
@@ -1307,7 +1313,9 @@ export class Hunt3DEngine {
 
     this.updateWeather(dt);
 
-    if (this.renderer) {
+    if (this.postFx) {
+      this.postFx.render();
+    } else if (this.renderer) {
       this.renderer.render(this.scene, this.camera);
     }
     this.rafId = requestAnimationFrame(this.loop);

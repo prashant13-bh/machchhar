@@ -14,6 +14,7 @@ import {
   computeWinningRank,
 } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { PostFX, applyNightEnvironment } from './PostFX';
 import { RUNNER_CAM, shoulderCameraPose, smoothFactor } from './chaseCamera';
 import { createRunnerWorldTextures, type RunnerWorldTextureSet } from './RunnerWorldTextures';
 import { assetKit, createKitMosquito } from './AssetKit';
@@ -103,6 +104,8 @@ export class Runner3DEngine {
   private camera = new THREE.PerspectiveCamera(RUNNER_CAM.fov, 16 / 9, 0.1, 160);
   /** Next run frame places the shoulder camera directly (after the menu showcase or a new run). */
   private camSnap = true;
+  /** Bloom + film grade; switches itself off on slow phones. */
+  private postFx: PostFX | null = null;
   private raycaster = new THREE.Raycaster();
   private textures: RunnerWorldTextureSet | null = null;
 
@@ -324,7 +327,12 @@ export class Runner3DEngine {
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.08;
+      // Real-look lighting: the hero casts a shadow on the road, and metal/glass pick up night reflections.
+      r.shadowMap.enabled = true;
+      r.shadowMap.type = THREE.PCFSoftShadowMap;
+      applyNightEnvironment(r, this.scene, 0.4);
       this.renderer = r;
+      this.postFx = new PostFX(r, this.scene, this.camera, 0.6);
     } catch {
       this.renderer = null;
     }
@@ -337,6 +345,16 @@ export class Runner3DEngine {
     const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.25);
     const dir = new THREE.DirectionalLight(0xfef3c7, 2.2);
     dir.position.set(7, 16, 9);
+    // Shadow only around the hero (who stays near x 0, z 0), so one small shadow map is enough.
+    dir.castShadow = true;
+    dir.shadow.mapSize.set(1024, 1024);
+    dir.shadow.camera.left = -6;
+    dir.shadow.camera.right = 6;
+    dir.shadow.camera.top = 6;
+    dir.shadow.camera.bottom = -6;
+    dir.shadow.camera.near = 4;
+    dir.shadow.camera.far = 40;
+    dir.shadow.bias = -0.0008;
     const rim = new THREE.DirectionalLight(0x38bdf8, 0.75);
     rim.position.set(-8, 6, -12);
     this.scene.add(hemi, dir, rim);
@@ -392,6 +410,7 @@ export class Runner3DEngine {
     const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 120), this.roadMat);
     roadMesh.rotation.x = -Math.PI / 2;
     roadMesh.position.set(0, 0, -45);
+    roadMesh.receiveShadow = true;
     this.scene.add(roadMesh);
 
     // Left & Right Raised Sidewalks
@@ -608,6 +627,9 @@ export class Runner3DEngine {
       this.scene.remove(this.heroRig.group);
     }
     this.heroRig = new RunnerHeroRig(charId);
+    this.heroRig.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+    });
     this.scene.add(this.heroRig.group);
   }
 
@@ -752,6 +774,7 @@ export class Runner3DEngine {
     if (this.renderer) {
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
+      this.postFx?.setSize(w, h, dpr);
     }
   }
 
@@ -1117,6 +1140,7 @@ export class Runner3DEngine {
 
   private resetRun(options?: StartRunOptions): void {
     this.camSnap = true;
+    this.postFx?.rewatch();
     this.clearEntities();
     this.setHeroCharacter(storage.getSelectedCharacter());
     this.maxHearts = this.level.maxHearts + (options?.extraHeart ? 1 : 0);
@@ -1508,7 +1532,8 @@ export class Runner3DEngine {
 
     if (this.renderer) {
       if (this.skyGroup) this.skyGroup.position.copy(this.camera.position);
-      this.renderer.render(this.scene, this.camera);
+      if (this.postFx) this.postFx.render();
+      else this.renderer.render(this.scene, this.camera);
     }
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -2136,6 +2161,7 @@ export class Runner3DEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     audioEngine.stopBuzz();
     this.clearEntities();
+    this.postFx?.dispose();
     this.renderer?.dispose();
   }
 }

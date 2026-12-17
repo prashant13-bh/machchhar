@@ -55,3 +55,15 @@ test('Shoulder camera: smoothing does not depend on frame rate', () => {
   assert.equal(smoothFactor(0, 12), 0);
   assert.ok(smoothFactor(10, 12) > 0.999);
 });
+
+test('Real-look effects: switch off on phones that cannot hold the frame rate, ignore pauses', async () => {
+  const { shouldDowngrade, MIN_FPS_FOR_EFFECTS } = await import('../src/engine/PostFX');
+  const fast = Array.from({ length: 150 }, () => 1 / 60);
+  const slow = Array.from({ length: 150 }, () => 1 / 30);
+  assert.equal(shouldDowngrade(fast), false, '60 fps keeps the effects');
+  assert.equal(shouldDowngrade(slow), true, '30 fps turns them off');
+  const withPauses = [...fast, 2.5, 4.0, 1.2];
+  assert.equal(shouldDowngrade(withPauses), false, 'a pause or tab switch is not counted as slow');
+  assert.equal(shouldDowngrade(Array.from({ length: 20 }, () => 1 / 20)), false, 'too few frames to judge');
+  assert.ok(MIN_FPS_FOR_EFFECTS >= 30 && MIN_FPS_FOR_EFFECTS <= 50);
+});
