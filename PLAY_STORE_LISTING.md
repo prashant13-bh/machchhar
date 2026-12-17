@@ -95,10 +95,19 @@ Because the app integrates **Google AdMob (`@capacitor-community/admob`)** and s
 - **Feature Graphic (`1024 × 500 px`)**: `store-assets/playstore-feature-1024x500.jpg` (and `.png`). Check it still matches the game before reusing it.
 - **Android Launcher Icons**: `android/app/src/main/res/mipmap-*` and web PWA icons (`public/icon-192.png`, `public/icon-512.png`, `public/favicon.svg`).
 
-### Phone screenshots: need new captures
+### Phone screenshots (`1920 × 1080 px` landscape, real gameplay captures) — upload these, in this order
+1. `store-assets/screenshot-landscape-2-king-mosquito.png` (*Sleep Watch: the King and his bodyguards*)
+2. `store-assets/screenshot-landscape-1-sleep-watch.png` (*Sleep Watch: DJ night, infinite zap*)
+3. `store-assets/screenshot-landscape-4-neon-bazaar-run.png` (*Night Run: neon bazaar*)
+4. `store-assets/screenshot-landscape-3-night-run.png` (*Night Run: gully market*)
+5. `store-assets/screenshot-landscape-5-wedding-lane-hunt.png` (*Mosquito Hunt: wedding lane*)
+6. `store-assets/screenshot-landscape-6-power-cut-hunt.png` (*Mosquito Hunt: power cut by torchlight*)
+7. `store-assets/screenshot-landscape-7-night-cleared.png` (*Results: 3 stars, rank S+*)
+
+To recapture after the game changes: `node scripts/store-screenshots.mjs` (needs Chrome; it plays each scene itself and saves new files here).
+
 - **Do not reuse** `store-assets/screenshot-1…4-1080x1920.png`. They are portrait captures of the old game ("Uncle", aim from bed), and the game is now landscape.
 - **`docs/screenshots/` can't be uploaded as they are.** Play requires each side to be 320–3,840 px and the long side to be **at most twice** the short side. Those captures are 892 × 412 or 1784 × 824 (about 2.17 : 1), so Play rejects them.
-- **What to upload instead**: 4–8 landscape captures at **1920 × 1080** (16 : 9), for example one of each game in play, a boss, and a results screen. Good scenes to recapture: `15-clean-sleep-watch-menu`, `20-hunt-blood-moon`, `21-hunt-power-cut-torch`, `26-runner-gully-market`, `28-runner-neon-bazaar`, `32-result-grandpa-woke`.
 
 ### Google Play Games on PC (`store-assets/`)
 - **PC Logo (`600 × 400 px` transparent PNG)**: `store-assets/pc-logo-600x400.png`

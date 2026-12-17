@@ -53,6 +53,6 @@ The game now plays in landscape, with new 3D worlds.
 ### Before you publish
 
 - Install the test build on a phone and play one level of each game. Check that it runs smoothly. On-phone speed has not been tested yet.
-- Upload new landscape screenshots to the store listing. The old portrait ones no longer match the game. The captures in `docs/screenshots/` can't be uploaded as they are: they are about 2.17 : 1, and Play allows at most 2 : 1. Recapture 4–8 scenes at 1920 × 1080 (see `PLAY_STORE_LISTING.md`, section 5).
+- Upload new landscape screenshots to the store listing. The old portrait ones no longer match the game. Use the seven 1920 × 1080 captures `store-assets/screenshot-landscape-*.png` (order in `PLAY_STORE_LISTING.md`, section 5). The captures in `docs/screenshots/` can't be uploaded: they are about 2.17 : 1, and Play allows at most 2 : 1.
 - Paste the new store listing text from `PLAY_STORE_LISTING.md`, and host the updated `privacy.html` (it now covers the OpenStreetMap street maps).
 - Consider a staged rollout (for example 20% of users first), since this update changes a lot.
