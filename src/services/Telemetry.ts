@@ -11,7 +11,9 @@ export type TelemetryEventName =
   | 'hud_layout_saved'
   | 'first_open'
   | 'tutorial_step'
-  | 'first_win';
+  | 'first_win'
+  | 'ar_start'
+  | 'ar_end';
 
 export interface TelemetryEvent {
   name: TelemetryEventName;

@@ -1,0 +1,384 @@
+import { ARHuntEngine, type ArHud, type ArPopup, type ArSummary } from '../engine/ARHuntEngine';
+import { AR_ROUND_SEC } from '../engine/arMath';
+import { audioEngine } from '../services/AudioEngine';
+import { nativeBridge } from '../services/NativeBridge';
+import { storage } from '../services/Storage';
+import { telemetry } from '../services/Telemetry';
+
+/**
+ * Screens for AR Mosquito Hunt (camera mode): intro with the camera and safety notes, the in-game
+ * HUD drawn over the live camera, pause, and results. Lives in its own full-screen layer so the
+ * rest of the UI (Screens.ts) only has to open it and get control back on exit.
+ */
+export class ARHuntScreen {
+  private layer: HTMLDivElement | null = null;
+  private video: HTMLVideoElement | null = null;
+  private stream: MediaStream | null = null;
+  private engine: ARHuntEngine | null = null;
+  private cameraNote = '';
+  private hintTimer: number | null = null;
+
+  private readonly onBack = (e: Event): void => {
+    if (!this.layer) return;
+    e.stopImmediatePropagation();
+    if (this.engine?.getPhase() === 'playing') this.pauseRound();
+    else this.close();
+  };
+
+  private readonly onVisibility = (): void => {
+    if (document.hidden && this.engine?.getPhase() === 'playing') this.pauseRound();
+  };
+
+  private readonly onResize = (): void => this.engine?.resize();
+
+  constructor(private readonly onExit: () => void) {}
+
+  open(): void {
+    if (this.layer) return;
+    const layer = document.createElement('div');
+    layer.className = 'ar-layer';
+    layer.innerHTML = `
+      <div class="ar-room" aria-hidden="true"></div>
+      <video class="ar-video" playsinline muted autoplay></video>
+      <canvas class="ar-canvas" aria-label="Your room with mosquitoes"></canvas>
+      <div class="ar-hud hidden" aria-live="polite">
+        <div class="ar-top">
+          <span class="ar-chip ar-hearts" data-ar="hearts"></span>
+          <span class="ar-chip" data-ar="time"></span>
+          <span class="ar-chip" data-ar="score"></span>
+          <span class="ar-chip ar-combo hidden" data-ar="combo"></span>
+          <button class="ar-chip ar-pause" type="button" data-ar="pause" aria-label="Pause">Pause</button>
+        </div>
+        <div class="ar-boss hidden" data-ar="boss"><span>King mosquito</span><i><b data-ar="boss-fill"></b></i></div>
+        <div class="ar-crosshair" aria-hidden="true"></div>
+        <div class="ar-arrows" data-ar="arrows" aria-hidden="true"></div>
+        <div class="ar-popups" data-ar="popups" aria-hidden="true"></div>
+        <p class="ar-hint" data-ar="hint"></p>
+        <button class="ar-fire" type="button" data-ar="fire">Fire</button>
+      </div>
+      <div class="ar-sheet-wrap" data-ar="sheet"></div>
+    `;
+    document.body.appendChild(layer);
+    document.body.classList.add('ar-open');
+    this.layer = layer;
+    this.video = layer.querySelector('.ar-video');
+
+    window.addEventListener('machchhar:back', this.onBack, { capture: true });
+    document.addEventListener('visibilitychange', this.onVisibility);
+    window.addEventListener('resize', this.onResize);
+
+    layer.querySelector('[data-ar="fire"]')?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.engine?.fire();
+    });
+    layer.querySelector('[data-ar="pause"]')?.addEventListener('click', () => this.pauseRound());
+
+    this.showIntro();
+  }
+
+  close(): void {
+    if (!this.layer) return;
+    this.engine?.destroy();
+    this.engine = null;
+    this.stopCamera();
+    if (this.hintTimer !== null) window.clearTimeout(this.hintTimer);
+    window.removeEventListener('machchhar:back', this.onBack, { capture: true });
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('resize', this.onResize);
+    this.layer.remove();
+    this.layer = null;
+    document.body.classList.remove('ar-open', 'ar-camera-on');
+    this.onExit();
+  }
+
+  private el<T extends HTMLElement = HTMLElement>(name: string): T | null {
+    return this.layer?.querySelector(`[data-ar="${name}"]`) as T | null;
+  }
+
+  private setSheet(html: string): void {
+    const sheet = this.el('sheet');
+    if (!sheet) return;
+    sheet.innerHTML = html;
+    sheet.classList.toggle('hidden', html === '');
+  }
+
+  private showIntro(): void {
+    this.layer?.querySelector('.ar-hud')?.classList.add('hidden');
+    const best = storage.getData().arBestScore;
+    const canUseCamera = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+    this.setSheet(`
+      <div class="card ui-sheet ui-lobby--ar ar-sheet">
+        <p class="ui-sheet-kicker">New: camera mode</p>
+        <h2 class="ui-sheet-title">Mosquitoes in your room</h2>
+        <p class="ui-sheet-sub">Your camera shows your real room, and mosquitoes fly around you. Turn your phone to find them and tap to shoot. One round is ${AR_ROUND_SEC} seconds. Three bites and the round is over.</p>
+        <ul class="ar-points">
+          <li>Your camera picture stays on your phone. Nothing is recorded or sent.</li>
+          <li>Stay in one spot and keep clear of stairs and furniture while you turn.</li>
+        </ul>
+        ${best > 0 ? `<p class="ui-result-rank">Your best: <strong>${best.toLocaleString()}</strong></p>` : ''}
+        <div class="ui-result-actions">
+          ${canUseCamera ? '<button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="start-camera">Start with camera</button>' : ''}
+          <button class="ui-btn ${canUseCamera ? 'ui-btn--ghost' : 'ui-btn--ar ui-btn--play'}" type="button" data-ar="start-plain">Play without camera</button>
+        </div>
+        <div class="ui-lobby-secondary">
+          <button class="ui-textbtn" type="button" data-ar="back">Back</button>
+        </div>
+      </div>
+    `);
+    this.el('start-camera')?.addEventListener('click', () => void this.begin(true));
+    this.el('start-plain')?.addEventListener('click', () => void this.begin(false));
+    this.el('back')?.addEventListener('click', () => this.close());
+  }
+
+  private async begin(useCamera: boolean): Promise<void> {
+    audioEngine.unlock();
+    audioEngine.playUiClick();
+    nativeBridge.haptic('ui');
+    const startBtn = this.el<HTMLButtonElement>('start-camera');
+    if (startBtn) {
+      startBtn.disabled = true;
+      startBtn.textContent = 'Opening camera…';
+    }
+    this.cameraNote = '';
+    if (useCamera) {
+      const ok = await this.startCamera();
+      if (!ok) this.cameraNote = 'The camera is off, so you are playing in a dark room. You can allow the camera in your phone settings.';
+    } else {
+      this.stopCamera();
+    }
+    if (!this.layer) return;
+    this.startRound();
+  }
+
+  private async startCamera(): Promise<boolean> {
+    if (this.stream) return true;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      if (this.video) {
+        this.video.srcObject = this.stream;
+        await this.video.play().catch(() => {});
+      }
+      document.body.classList.add('ar-camera-on');
+      return true;
+    } catch {
+      this.stopCamera();
+      return false;
+    }
+  }
+
+  private stopCamera(): void {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    if (this.video) this.video.srcObject = null;
+    document.body.classList.remove('ar-camera-on');
+  }
+
+  private startRound(): void {
+    if (!this.layer) return;
+    const canvas = this.layer.querySelector('.ar-canvas') as HTMLCanvasElement;
+    if (!this.engine) {
+      this.engine = new ARHuntEngine(canvas, {
+        onHud: (h) => this.renderHud(h),
+        onPopup: (p) => this.showPopup(p),
+        onBite: () => this.flashBite(),
+        onShot: (hit) => this.kickFire(hit),
+        onEnd: (s) => this.showResults(s),
+      });
+    }
+    this.setSheet('');
+    this.layer.querySelector('.ar-hud')?.classList.remove('hidden');
+    const popups = this.el('popups');
+    if (popups) popups.innerHTML = '';
+    this.engine.resize();
+    this.engine.start();
+    telemetry.log('ar_start', { camera: Boolean(this.stream) });
+    this.showHint();
+  }
+
+  private showHint(): void {
+    const hint = this.el('hint');
+    if (!hint) return;
+    const say = (text: string) => {
+      hint.textContent = text;
+      hint.classList.toggle('hidden', text === '');
+    };
+    say(this.cameraNote || 'Turn your phone to look around. Tap anywhere to shoot.');
+    if (this.hintTimer !== null) window.clearTimeout(this.hintTimer);
+    // Once the gyro has spoken (or not), say how to look around on this phone, then step aside.
+    this.hintTimer = window.setTimeout(() => {
+      if (!this.engine) return;
+      say(this.engine.usesGyro() ? 'Arrows at the edge point to mosquitoes you can\'t see.' : 'Drag to look around. Tap to shoot.');
+      this.hintTimer = window.setTimeout(() => say(''), 4500);
+    }, this.cameraNote ? 5000 : 3200);
+  }
+
+  private renderHud(h: ArHud): void {
+    if (!this.layer) return;
+    const hearts = this.el('hearts');
+    if (hearts) {
+      hearts.innerHTML = `<span class="on">${'♥'.repeat(h.hearts)}</span><span class="off">${'♥'.repeat(Math.max(0, h.maxHearts - h.hearts))}</span>`;
+      hearts.setAttribute('aria-label', `${h.hearts} of ${h.maxHearts} hearts`);
+    }
+    const secs = Math.ceil(h.timeLeftSec);
+    const time = this.el('time');
+    if (time) {
+      time.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+      time.classList.toggle('is-low', secs <= 10);
+    }
+    const score = this.el('score');
+    if (score) score.textContent = `${h.score.toLocaleString()} pts`;
+    const combo = this.el('combo');
+    if (combo) {
+      combo.textContent = `x${h.multiplier} combo`;
+      combo.classList.toggle('hidden', h.multiplier <= 1);
+    }
+    const boss = this.el('boss');
+    const bossFill = this.el('boss-fill');
+    if (boss && bossFill) {
+      boss.classList.toggle('hidden', h.bossHealth === null);
+      bossFill.style.width = `${Math.round((h.bossHealth ?? 0) * 100)}%`;
+    }
+    const arrows = this.el('arrows');
+    if (arrows) {
+      while (arrows.children.length < h.arrows.length) {
+        const a = document.createElement('i');
+        a.className = 'ar-arrow';
+        arrows.appendChild(a);
+      }
+      Array.from(arrows.children).forEach((node, i) => {
+        const el = node as HTMLElement;
+        const a = h.arrows[i];
+        if (!a) {
+          el.style.display = 'none';
+          return;
+        }
+        el.style.display = '';
+        el.style.left = `${((a.x + 1) / 2) * 100}%`;
+        el.style.top = `${((1 - a.y) / 2) * 100}%`;
+        el.style.transform = `translate(-50%, -50%) rotate(${-a.angle}rad)`;
+      });
+    }
+  }
+
+  private showPopup(p: ArPopup): void {
+    const box = this.el('popups');
+    if (!box) return;
+    const el = document.createElement('span');
+    el.className = `ar-popup ar-popup--${p.tone}`;
+    el.textContent = p.text;
+    el.style.left = `${Math.min(92, Math.max(8, ((p.x + 1) / 2) * 100))}%`;
+    el.style.top = `${Math.min(88, Math.max(14, ((1 - p.y) / 2) * 100))}%`;
+    box.appendChild(el);
+    window.setTimeout(() => el.remove(), 900);
+  }
+
+  private flashBite(): void {
+    const layer = this.layer;
+    if (!layer) return;
+    layer.classList.remove('ar-bitten');
+    void layer.offsetWidth; // restart the flash
+    layer.classList.add('ar-bitten');
+  }
+
+  private kickFire(hit: boolean): void {
+    const btn = this.el('fire');
+    if (!btn) return;
+    btn.classList.remove('is-kick', 'is-hit');
+    void btn.offsetWidth;
+    btn.classList.add('is-kick');
+    if (hit) btn.classList.add('is-hit');
+  }
+
+  private pauseRound(): void {
+    if (!this.engine || this.engine.getPhase() !== 'playing') return;
+    this.engine.pause();
+    this.setSheet(`
+      <div class="card ui-sheet ui-lobby--ar ar-sheet">
+        <p class="ui-sheet-kicker">Paused</p>
+        <h2 class="ui-sheet-title">Take a breath</h2>
+        <p class="ui-sheet-sub">The mosquitoes wait where they are.</p>
+        <div class="ui-result-actions">
+          <button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="resume">Resume</button>
+        </div>
+        <div class="ui-lobby-secondary">
+          <button class="ui-textbtn ui-textbtn--quit" type="button" data-ar="quit">Quit round</button>
+        </div>
+      </div>
+    `);
+    this.el('resume')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.setSheet('');
+      this.engine?.resume();
+    });
+    this.el('quit')?.addEventListener('click', () => this.close());
+  }
+
+  private showResults(s: ArSummary): void {
+    if (!this.layer) return;
+    this.layer.querySelector('.ar-hud')?.classList.add('hidden');
+    const reward = storage.recordArRun({ score: s.score, kills: s.kills, survived: s.survived });
+    telemetry.log('ar_end', {
+      score: s.score,
+      kills: s.kills,
+      survived: s.survived,
+      boss: s.bossDefeated,
+      camera: Boolean(this.stream),
+    });
+    const accuracy = s.shots > 0 ? Math.round((s.hits / s.shots) * 100) : 0;
+    const title = s.survived
+      ? s.bossDefeated
+        ? 'You beat the King mosquito!'
+        : `You lasted ${AR_ROUND_SEC} seconds!`
+      : 'Bitten three times';
+    const tip = s.survived
+      ? ''
+      : '<p class="ui-result-next">Tip: follow the arrows at the edge of the screen to find mosquitoes before they dive.</p>';
+    this.setSheet(`
+      <div class="card ui-sheet ui-result ui-lobby--ar ar-sheet ${s.survived ? '' : 'ui-result--lost'}">
+        <p class="ui-sheet-kicker">${s.survived ? 'Round cleared' : 'Round over'}</p>
+        <h2 class="ui-sheet-title">${title}</h2>
+        ${reward.isBest && s.score > 0 ? '<p class="ui-result-note">New best score!</p>' : ''}
+        <dl class="ui-facts">
+          <div><dt>Score</dt><dd>${s.score.toLocaleString()}</dd></div>
+          <div><dt>Mosquitoes</dt><dd>${s.kills}</dd></div>
+          <div><dt>Accuracy</dt><dd>${accuracy}%</dd></div>
+          <div><dt>Coins</dt><dd>+${reward.coins}</dd></div>
+        </dl>
+        ${tip}
+        <div class="ui-result-actions">
+          <button class="ui-btn ui-btn--ar ui-btn--play" type="button" data-ar="again">Play again</button>
+          <button class="ui-btn ui-btn--ghost" type="button" data-ar="share">Challenge a friend</button>
+        </div>
+        <div class="ui-lobby-secondary">
+          <button class="ui-textbtn" type="button" data-ar="done">Back to games</button>
+        </div>
+      </div>
+    `);
+    this.el('again')?.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      this.startRound();
+    });
+    this.el('share')?.addEventListener('click', () => void this.share(s));
+    this.el('done')?.addEventListener('click', () => this.close());
+  }
+
+  private async share(s: ArSummary): Promise<void> {
+    const text = `I shot ${s.kills} mosquitoes in my own room with Machchhar's camera mode and scored ${s.score.toLocaleString()}. Can you beat that?`;
+    const url = 'https://play.google.com/store/apps/details?id=com.mct.machchhar';
+    const btn = this.el<HTMLButtonElement>('share');
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: 'Machchhar: Raat ka Daaku', text, url });
+        if (btn) btn.textContent = 'Shared';
+        return;
+      }
+      await navigator.clipboard?.writeText(`${text} ${url}`);
+      if (btn) btn.textContent = 'Copied, paste it to a friend';
+    } catch {
+      // The player closed the share sheet: nothing to do.
+    }
+  }
+}

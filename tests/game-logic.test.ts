@@ -1151,3 +1151,114 @@ test('Rewarded ads: a second request while one is running is refused, so a rewar
     delete w.adBreak;
   }
 });
+
+test('StorageService: AR rounds pay coins once, keep the best score and survive a reload', () => {
+  memStorage.clear();
+  const s = new StorageService();
+  const coinsBefore = s.getData().coins;
+  const first = s.recordArRun({ score: 1800, kills: 14, survived: false });
+  assert.equal(first.coins, 21);
+  assert.equal(first.isBest, true);
+  assert.equal(s.getData().coins, coinsBefore + 21);
+  const second = s.recordArRun({ score: 900, kills: 6, survived: true });
+  assert.equal(second.isBest, false, 'a lower score is not a new best');
+  assert.equal(second.coins, 24);
+  const reloaded = new StorageService();
+  assert.equal(reloaded.getData().arBestScore, 1800);
+  assert.equal(reloaded.getData().arTotalKills, 20);
+  assert.equal(reloaded.getData().arRuns, 2);
+  localStorage.setItem('sleep_swatter_save_v2', JSON.stringify({ ...reloaded.getData(), arBestScore: -50, arRuns: 'x' }));
+  const cleaned = new StorageService();
+  assert.equal(cleaned.getData().arBestScore, 0, 'bad saved values are cleaned');
+  assert.equal(cleaned.getData().arRuns, 0);
+});
+
+test('ARHuntEngine: centre shots kill and score, misses reset the combo, bites end the round, a clean round lasts 60 s', async () => {
+  const { ARHuntEngine } = await import('../src/engine/ARHuntEngine');
+  const { AR_ROUND_SEC, AR_MAX_HEARTS } = await import('../src/engine/arMath');
+  const fakeCanvas = {
+    clientWidth: 960,
+    clientHeight: 540,
+    width: 960,
+    height: 540,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as HTMLCanvasElement;
+  let ended: { score: number; kills: number; survived: boolean; bitesTaken: number; bossDefeated: boolean } | null = null;
+  let lastHud: { hearts: number; combo: number; score: number; bossHealth: number | null } | null = null;
+  let bites = 0;
+  const engine = new ARHuntEngine(fakeCanvas, {
+    onHud: (h) => (lastHud = h),
+    onPopup: () => {},
+    onBite: () => (bites += 1),
+    onShot: () => {},
+    onEnd: (s) => (ended = s),
+  });
+  type Bug = { yaw: number; elev: number; baseElev: number; dist: number; diving: boolean; kind: string; hp: number };
+  const e = engine as unknown as {
+    bugs: Bug[];
+    spawnBug(kind: string): void;
+    placeBug(b: Bug): void;
+    bossSpawned: boolean;
+  };
+  const putInFront = (b: Bug, dist = 2.5) => {
+    b.yaw = 0;
+    b.elev = 0;
+    b.baseElev = 0;
+    b.dist = dist;
+    e.placeBug(b);
+  };
+
+  engine.start();
+  e.bugs = [];
+  e.spawnBug('normal');
+  putInFront(e.bugs[0]);
+  engine.fire();
+  assert.equal(e.bugs.length, 0, 'a centre shot kills the mosquito in front');
+  assert.equal(lastHud!.score, 100);
+  assert.equal(lastHud!.combo, 1);
+
+  e.spawnBug('normal');
+  e.bugs[0].yaw = Math.PI; // behind the player
+  e.placeBug(e.bugs[0]);
+  engine.fire();
+  assert.equal(e.bugs.length, 1, 'the shot misses a mosquito behind you');
+  assert.equal(lastHud!.combo, 0, 'a miss resets the combo');
+
+  e.spawnBug('tank');
+  const tank = e.bugs[1];
+  putInFront(tank, 2.0);
+  e.bugs[0].dist = 3.5; // keep the other one away
+  engine.fire();
+  assert.equal(tank.hp, 1, 'armoured mosquitoes take two hits');
+  engine.fire();
+  assert.ok(!e.bugs.includes(tank), 'second hit kills the armoured one');
+
+  // Three mosquitoes reach the player: three bites end the round.
+  for (let i = 0; i < AR_MAX_HEARTS; i++) {
+    e.bugs = [];
+    e.spawnBug('normal');
+    putInFront(e.bugs[0], 0.5);
+    e.bugs[0].diving = true;
+    for (let s = 0; s < 40 && !ended; s++) engine.updateSimulation(0.05);
+  }
+  assert.equal(bites, AR_MAX_HEARTS);
+  assert.ok(ended, 'round ends after the last heart');
+  assert.equal(ended!.survived, false);
+  assert.equal(ended!.bitesTaken, AR_MAX_HEARTS);
+  assert.equal(engine.getPhase(), 'ended');
+
+  // A clean round: clear the room every step, the King still arrives, and time runs out.
+  ended = null;
+  engine.start();
+  let sawBoss = false;
+  for (let s = 0; s < (AR_ROUND_SEC + 1) * 20 && !ended; s++) {
+    engine.updateSimulation(0.05);
+    if (e.bugs.some((b) => b.kind === 'boss')) sawBoss = true;
+    e.bugs = [];
+  }
+  assert.ok(sawBoss, 'the King mosquito arrives during the round');
+  assert.ok(ended, 'the round ends when time is up');
+  assert.equal(ended!.survived, true);
+  engine.destroy();
+});

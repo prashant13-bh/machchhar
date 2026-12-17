@@ -51,6 +51,7 @@ import {
   type HudPresetId,
 } from '../services/Storage';
 import { telemetry } from '../services/Telemetry';
+import { ARHuntScreen } from './ARHuntScreen';
 
 type ScreenName =
   | 'hub'
@@ -104,6 +105,7 @@ export class UIController {
   private staminaTimerId: number | null = null;
   private toastTimerId: number | null = null;
   private rewardedAdBusy = false;
+  private arScreen: ARHuntScreen | null = null;
 
   constructor(
     root: HTMLElement,
@@ -1097,6 +1099,11 @@ export class UIController {
             </article>
           </div>
 
+          <div class="ui-ar-strip">
+            <p><strong>New: mosquitoes in your room</strong>Your camera shows your room. Turn around to find the mosquitoes and shoot them.</p>
+            <button id="open-ar-hunt" class="ui-btn ui-btn--ar" type="button">Try camera mode</button>
+          </div>
+
           <div class="hub-footer-bar">${this.renderFooterLinksHtml()}</div>
         </div>
       </div>
@@ -1165,6 +1172,29 @@ export class UIController {
       this.boostersOpen = false;
       this.renderMenu();
     });
+
+    this.root.querySelector('#open-ar-hunt')?.addEventListener('click', () => {
+      audioEngine.unlock();
+      audioEngine.playUiClick();
+      nativeBridge.haptic('ui');
+      this.openArHunt();
+    });
+  }
+
+  /** AR Mosquito Hunt runs in its own full-screen layer; the other games sleep until it closes. */
+  private openArHunt(): void {
+    this.stopStaminaTicker();
+    this.engine.setSuspended(true);
+    this.runner3dEngine?.setSuspended(true);
+    this.hunt3dEngine?.setSuspended(true);
+    void adManager.hideBanner();
+    if (!this.arScreen) {
+      this.arScreen = new ARHuntScreen(() => {
+        this.renderAppHub();
+        void adManager.showBanner();
+      });
+    }
+    this.arScreen.open();
   }
 
   private renderMenu(heroNote = ''): void {

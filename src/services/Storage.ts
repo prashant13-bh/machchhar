@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { hasFinishedOnboarding } from './Onboarding';
+import { computeArCoins } from '../engine/arMath';
 import type { GameLang } from '../config/i18n';
 import {
   BLASTER_SKINS,
@@ -171,6 +172,10 @@ export interface SaveData {
   hudLayout?: HudLayoutMap;
   /** True once the first-run night (with coach hints) has been won. */
   onboardingDone?: boolean;
+  /** AR Mosquito Hunt (camera mode). */
+  arBestScore: number;
+  arTotalKills: number;
+  arRuns: number;
 }
 
 const STORAGE_KEY = 'sleep_swatter_save_v2';
@@ -229,6 +234,9 @@ const DEFAULT_SAVE: SaveData = {
   challengesWon: 0,
   onboardingDone: false,
   hudLayout: cloneHudLayout(HUD_PRESETS.default),
+  arBestScore: 0,
+  arTotalKills: 0,
+  arRuns: 0,
 };
 
 export class StorageService {
@@ -349,6 +357,9 @@ export class StorageService {
         challengesWon: safeInt(parsed.challengesWon, 0),
         onboardingDone: parsed.onboardingDone === true,
         hudLayout: sanitizeHudLayout(parsed.hudLayout),
+        arBestScore: safeInt(parsed.arBestScore, 0),
+        arTotalKills: safeInt(parsed.arTotalKills, 0),
+        arRuns: safeInt(parsed.arRuns, 0),
       };
     } catch {
       return {
@@ -604,6 +615,20 @@ export class StorageService {
     this.data.cityPoints += Math.max(15, Math.round(score / 60));
     this.data.lastAccuracy = accuracy;
     this.save();
+  }
+
+  /** Saves a finished AR Mosquito Hunt round and pays its coins. */
+  recordArRun(run: { score: number; kills: number; survived: boolean }): { coins: number; isBest: boolean } {
+    const score = safeInt(run.score, 0);
+    const kills = safeInt(run.kills, 0);
+    const coins = computeArCoins(kills, run.survived);
+    const isBest = score > this.data.arBestScore;
+    if (isBest) this.data.arBestScore = score;
+    this.data.arTotalKills += kills;
+    this.data.arRuns += 1;
+    this.data.coins += coins;
+    this.save();
+    return { coins, isBest };
   }
 
   addCoins(amount: number): void {
