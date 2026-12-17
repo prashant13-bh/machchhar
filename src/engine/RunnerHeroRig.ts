@@ -25,6 +25,7 @@ export class RunnerHeroRig {
   readonly targetRingMesh: THREE.Mesh;
   readonly batGlowLight: THREE.PointLight;
   readonly muzzleLight: THREE.PointLight;
+  private readonly muzzleFlash: THREE.Group;
 
   private hips = new THREE.Group();
   private chest = new THREE.Group();
@@ -62,7 +63,9 @@ export class RunnerHeroRig {
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.15 });
     const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
     const shoeSoleMat = new THREE.MeshStandardMaterial({ color: char.batColor, emissive: char.batColor, emissiveIntensity: 0.28, roughness: 0.5 });
-    const blasterMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 });
+    // Lighter metal than the night scenes so the blaster reads against dark streets.
+    const blasterMetalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.32, metalness: 0.55 });
+    const blasterAccentMat = new THREE.MeshStandardMaterial({ color: 0xff8a65, roughness: 0.4, metalness: 0.2 });
     const blasterGlowMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: char.batColor,
@@ -172,7 +175,8 @@ export class RunnerHeroRig {
     // Cyber Mosquito Plasma Blaster mounted cleanly in Left Hand
     const blaster = new THREE.Group();
     blaster.position.set(0, -0.27, -0.05);
-    blaster.rotation.x = Math.PI * 0.45;
+    // Barrel (-Z) runs along the forearm (-Y), so it points where the raised arm points.
+    blaster.rotation.x = -Math.PI * 0.45;
     const blasterBody = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.34), blasterMetalMat);
     blasterBody.position.set(0, 0.06, -0.1);
     const blasterCore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.32, 10), blasterGlowMat);
@@ -180,10 +184,33 @@ export class RunnerHeroRig {
     blasterCore.position.set(0, 0.1, -0.14);
     const blasterTip = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.015, 6, 12), blasterGlowMat);
     blasterTip.position.set(0, 0.1, -0.31);
+    const blasterStripe = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.035, 0.22), blasterAccentMat);
+    blasterStripe.position.set(0, 0.145, -0.1);
+    const blasterGrip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.15, 0.08), blasterAccentMat);
+    blasterGrip.position.set(0, -0.04, 0.02);
+    blasterGrip.rotation.x = -0.35;
     this.muzzleAnchor.position.set(0, 0.1, -0.36);
     this.muzzleLight = new THREE.PointLight(char.batColor, 0, 6);
     this.muzzleLight.position.copy(this.muzzleAnchor.position);
-    blaster.add(blasterBody, blasterCore, blasterTip, this.muzzleAnchor, this.muzzleLight);
+    // Muzzle flash: a bright cone pointing out of the barrel plus a hot core, shown for a few frames per shot.
+    this.muzzleFlash = new THREE.Group();
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashCone = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.3, 7, 1, true), flashMat);
+    flashCone.rotation.x = -Math.PI / 2; // tip points out of the barrel (-Z)
+    flashCone.position.z = -0.15;
+    const flashCore = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), flashMat);
+    this.muzzleFlash.add(flashCone, flashCore);
+    this.muzzleFlash.position.copy(this.muzzleAnchor.position);
+    this.muzzleFlash.visible = false;
+    blaster.add(blasterBody, blasterCore, blasterTip, blasterStripe, blasterGrip, this.muzzleAnchor, this.muzzleLight, this.muzzleFlash);
+    // Bigger than life so it reads from the chase camera behind the hero.
+    blaster.scale.setScalar(1.9);
 
     this.elbowL.add(forearmL, handL, blaster);
     this.shoulderL.add(shoulderJointL, upperArmL, this.elbowL);
@@ -458,9 +485,17 @@ export class RunnerHeroRig {
     // Left Arm: Aimed Cyber Plasma Blaster + crisp firing recoil! (Works in idle, sprint, and jump!)
     const recoilLift = state.shootRecoil * 0.38;
     const recoilBack = state.shootRecoil * 0.22;
-    this.shoulderL.rotation.set(Math.PI * 0.44 + this.curAimPitch + recoilLift, this.curAimYaw, 0.1);
+    // Arm angled out from the body (negative z) and the blaster turned a little outward (yaw), so the chase
+    // camera behind the hero sees its side. Cosmetic only: shots fly from the muzzle to the aim point.
+    this.shoulderL.rotation.set(Math.PI * 0.44 + this.curAimPitch + recoilLift, this.curAimYaw + 0.15, -0.4);
     this.elbowL.rotation.set(0.32 + recoilBack, 0, 0);
     this.muzzleLight.intensity = state.shootRecoil > 0.45 ? 5.5 * state.shootRecoil : 0;
+    const flashOn = state.shootRecoil > 0.35;
+    this.muzzleFlash.visible = flashOn;
+    if (flashOn) {
+      this.muzzleFlash.scale.setScalar(0.45 + state.shootRecoil * 0.35);
+      this.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+    }
 
     // Right Arm: Electric Bat Slash Twist OR Idle/Sprint Pose (Never skipped while standing!)
     if (state.swingProgress > 0) {

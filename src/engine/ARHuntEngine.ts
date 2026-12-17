@@ -189,6 +189,13 @@ export class ARHuntEngine {
   private tracer: THREE.Line | null = null;
   private tracerSec = 0;
   private haloMat: THREE.SpriteMaterial | null = null;
+  /** First-person blaster held at the lower right of the view. */
+  private readonly viewGun = new THREE.Group();
+  private readonly gunMuzzle = new THREE.Object3D();
+  private readonly gunFlash = new THREE.Group();
+  private gunKick = 0;
+  private gunClock = 0;
+  private readonly gunParts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
 
   private phase: 'idle' | 'playing' | 'paused' | 'ended' = 'idle';
   private elapsed = 0;
@@ -271,6 +278,7 @@ export class ARHuntEngine {
     key.position.set(1, 2, 1.5);
     this.scene.add(key);
     this.scene.add(this.camera);
+    this.buildViewGun();
 
     void assetKit.load();
     if (typeof window !== 'undefined') {
@@ -280,6 +288,68 @@ export class ARHuntEngine {
     canvas.addEventListener?.('pointerdown', this.onPointerDown);
     canvas.addEventListener?.('pointermove', this.onPointerMove);
     this.resize();
+  }
+
+  /** Cartoon blaster in camera space: right of centre, in the lower third, pointing at the crosshair. */
+  private buildViewGun(): void {
+    const part = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
+      this.gunParts.push({ geometry, material });
+      return new THREE.Mesh(geometry, material);
+    };
+    const metal = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.55 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.4 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0xff8a65, roughness: 0.45, metalness: 0.15 });
+    const glow = new THREE.MeshBasicMaterial({ color: 0x5eead4 });
+
+    const body = part(new THREE.BoxGeometry(0.07, 0.085, 0.3), metal);
+    const stripe = part(new THREE.BoxGeometry(0.074, 0.024, 0.2), accent);
+    stripe.position.set(0, 0.05, -0.02);
+    const barrel = part(new THREE.CylinderGeometry(0.022, 0.026, 0.2, 12), dark);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.01, -0.24);
+    const tip = part(new THREE.TorusGeometry(0.028, 0.009, 8, 16), glow);
+    tip.position.set(0, 0.01, -0.34);
+    const grip = part(new THREE.BoxGeometry(0.055, 0.13, 0.07), accent);
+    grip.position.set(0, -0.085, 0.07);
+    grip.rotation.x = -0.32;
+    const scope = part(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 12), dark);
+    scope.rotation.x = Math.PI / 2;
+    scope.position.set(0, 0.085, -0.02);
+    const lens = part(new THREE.CircleGeometry(0.018, 12), glow);
+    lens.position.set(0, 0.085, 0.041);
+
+    this.gunMuzzle.position.set(0, 0.01, -0.36);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xfff1a8,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashCone = part(new THREE.ConeGeometry(0.05, 0.2, 7, 1, true), flashMat);
+    flashCone.rotation.x = -Math.PI / 2;
+    flashCone.position.z = -0.1;
+    const flashCore = part(new THREE.SphereGeometry(0.04, 8, 6), flashMat);
+    this.gunFlash.add(flashCone, flashCore);
+    this.gunFlash.position.copy(this.gunMuzzle.position);
+    this.gunFlash.visible = false;
+
+    this.viewGun.add(body, stripe, barrel, tip, grip, scope, lens, this.gunMuzzle, this.gunFlash);
+    this.viewGun.add(new THREE.PointLight(0xffffff, 0.6, 1.2));
+    this.camera.add(this.viewGun);
+    this.poseViewGun();
+  }
+
+  /** Rest pose plus a gentle idle sway and the kick after a shot. */
+  private poseViewGun(): void {
+    const sway = Math.sin(this.gunClock * 1.6) * 0.004;
+    this.viewGun.position.set(0.2, -0.17 + sway + this.gunKick * 0.02, -0.44 + this.gunKick * 0.05);
+    this.viewGun.rotation.set(0.04 + this.gunKick * 0.22, 0.14, 0);
+    this.gunFlash.visible = this.gunKick > 0.45;
+    if (this.gunFlash.visible) {
+      this.gunFlash.scale.setScalar(0.6 + this.gunKick * 0.7);
+      this.gunFlash.rotation.z = Math.random() * Math.PI * 2;
+    }
   }
 
   getPhase(): 'idle' | 'playing' | 'paused' | 'ended' {
@@ -480,6 +550,11 @@ export class ARHuntEngine {
     this.bloodMat.dispose();
     this.haloMat?.dispose();
     this.haloMat = null;
+    for (const p of this.gunParts) {
+      p.geometry.dispose();
+      p.material.dispose();
+    }
+    this.gunParts.length = 0;
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
@@ -642,7 +717,10 @@ export class ARHuntEngine {
   }
 
   private showTracer(end: THREE.Vector3): void {
-    const start = new THREE.Vector3(0.22, -0.2, -0.3).applyQuaternion(this.camera.quaternion);
+    this.gunKick = 1;
+    this.poseViewGun();
+    this.camera.updateMatrixWorld(true);
+    const start = this.gunMuzzle.getWorldPosition(new THREE.Vector3());
     if (!this.tracer) {
       const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
       this.tracer = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfff3b0, transparent: true }));
@@ -665,6 +743,9 @@ export class ARHuntEngine {
   }
 
   private updateEffects(dt: number): void {
+    this.gunClock += dt;
+    this.gunKick = Math.max(0, this.gunKick - dt * 7);
+    this.poseViewGun();
     if (this.tracer && this.tracerSec > 0) {
       this.tracerSec -= dt;
       if (this.tracerSec <= 0) this.tracer.visible = false;

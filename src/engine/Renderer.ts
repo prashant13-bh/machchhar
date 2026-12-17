@@ -834,12 +834,15 @@ export class CartoonRenderer {
     ctx.restore();
 
     // ---- Arms + rifle (rotating group) ----
-    const recoil = sleeper.recoilTimerMs > 0 ? -(sleeper.recoilTimerMs / 130) * 6 : 0;
+    const kick = sleeper.recoilTimerMs > 0 ? sleeper.recoilTimerMs / 130 : 0;
+    const recoil = -kick * 10;
+    const facingLeft = Math.cos(sleeper.gunAngle) < 0;
     ctx.save();
     ctx.translate(px, py + idle);
-    ctx.rotate(sleeper.gunAngle);
+    // Muzzle climbs a little on each shot (upwards on screen whichever way Chhotu faces).
+    ctx.rotate(sleeper.gunAngle + (facingLeft ? 1 : -1) * kick * 0.07);
     ctx.translate(recoil, 0);
-    if (Math.cos(sleeper.gunAngle) < 0) ctx.scale(1, -1);
+    if (facingLeft) ctx.scale(1, -1);
 
     // Back arm (to trigger)
     ctx.strokeStyle = '#e0a57a';
@@ -922,13 +925,22 @@ export class CartoonRenderer {
     ctx.arc(41, 3, 5.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Silenced shot: a soft grey puff instead of a bright flash
+    // Silenced shot: a tiny spark at the very start, then a soft grey puff (no big bright flash).
     if (sleeper.muzzleFlashMs > 0) {
       const k = sleeper.muzzleFlashMs / 100;
-      ctx.fillStyle = `rgba(203, 213, 225, ${0.55 * k})`;
+      if (k > 0.6) {
+        ctx.fillStyle = `rgba(255, 226, 140, ${(k - 0.6) * 2.2})`;
+        ctx.beginPath();
+        ctx.moveTo(RIFLE_MUZZLE_DIST, -4);
+        ctx.lineTo(RIFLE_MUZZLE_DIST + 13, 0);
+        ctx.lineTo(RIFLE_MUZZLE_DIST, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = `rgba(203, 213, 225, ${0.7 * k})`;
       ctx.beginPath();
-      ctx.arc(RIFLE_MUZZLE_DIST + 6, 0, 5 + (1 - k) * 9, 0, Math.PI * 2);
-      ctx.arc(RIFLE_MUZZLE_DIST + 14, -3, 3 + (1 - k) * 6, 0, Math.PI * 2);
+      ctx.arc(RIFLE_MUZZLE_DIST + 6, 0, 6 + (1 - k) * 11, 0, Math.PI * 2);
+      ctx.arc(RIFLE_MUZZLE_DIST + 16, -4, 4 + (1 - k) * 8, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
