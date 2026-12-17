@@ -5,7 +5,7 @@ import {
   MAX_COMBO_MULTIPLIER,
   PARTY_BITE_PENALTY,
   PARTY_MATCH_MS,
-  PARTY_MIN_KILL_GAP_MS,
+  PARTY_MAX_KILLS_PER_SEC,
   applyPartyEvent,
   makeRoomCode,
   partyStandings,
@@ -28,8 +28,12 @@ test('Swarm Party race: insects score, bites cost points, cheats and spam are ig
 
   const tooMany = applyPartyEvent(s, { type: 'kill', id: 'ravi', insect: 'moth', points: INSECT_POINTS.moth * MAX_COMBO_MULTIPLIER + 1, at: 5000 });
   assert.equal(tooMany, s, 'more points than an insect can be worth is rejected');
-  const tooFast = applyPartyEvent(s, { type: 'kill', id: 'ravi', insect: 'normal', points: 100, at: 3000 + PARTY_MIN_KILL_GAP_MS - 1 });
-  assert.equal(tooFast, s, 'kills faster than a hand can tap are rejected');
+  // A Zap Bomb can kill several at once, but not more than the per-second limit.
+  let burst = s;
+  for (let i = 0; i < PARTY_MAX_KILLS_PER_SEC; i++) burst = applyPartyEvent(burst, { type: 'kill', id: 'ravi', insect: 'normal', points: 100, at: 4000 });
+  assert.equal(burst.players.ravi.kills, s.players.ravi.kills + PARTY_MAX_KILLS_PER_SEC, 'a burst is allowed up to the limit (the earlier kill is a full second ago)');
+  const tooMany2 = applyPartyEvent(burst, { type: 'kill', id: 'ravi', insect: 'normal', points: 100, at: 4000 });
+  assert.equal(tooMany2, burst, 'more kills in one second than the limit are rejected');
   assert.equal(applyPartyEvent(s, { type: 'kill', id: 'ghost', insect: 'normal', points: 100, at: 6000 }), s, 'unknown players score nothing');
 
   s = applyPartyEvent(s, { type: 'bitten', id: 'ravi', at: 7000 });

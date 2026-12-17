@@ -50,21 +50,35 @@ export class ARHuntScreen {
       <video class="ar-video" playsinline muted autoplay></video>
       <canvas class="ar-canvas" aria-label="Your room with mosquitoes"></canvas>
       <div class="ar-hud hidden" aria-live="polite">
-        <div class="ar-top">
-          <span class="ar-chip ar-hearts" data-ar="hearts"></span>
-          <span class="ar-chip" data-ar="time"></span>
-          <span class="ar-chip" data-ar="score"></span>
+        <div class="ar-tl">
+          <button class="ar-round ar-round--small ar-pause" type="button" data-ar="pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg></button>
+          <span class="ar-time" data-ar="time"></span>
+        </div>
+        <div class="ar-tc">
           <span class="ar-chip ar-noise hidden" data-ar="noise" role="meter" aria-label="Noise" aria-valuemin="0" aria-valuemax="100"><span>Noise</span><i><b data-ar="noise-fill"></b></i></span>
-          <span class="ar-chip ar-combo hidden" data-ar="combo"></span>
           <span class="ar-chip ar-party hidden" data-ar="party" aria-label="Party scoreboard"></span>
-          <button class="ar-chip ar-pause" type="button" data-ar="pause" aria-label="Pause">Pause</button>
+        </div>
+        <div class="ar-tr">
+          <span class="ar-score" data-ar="score"></span>
+          <span class="ar-combo hidden" data-ar="combo"></span>
+        </div>
+        <div class="ar-health" role="meter" aria-label="Hearts">
+          <span class="ar-health-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z" fill="currentColor"/></svg></span>
+          <div class="ar-health-bar" data-ar="hearts"></div>
+        </div>
+        <div class="ar-ammo" aria-label="Ammo">
+          <span class="ar-ammo-count" data-ar="ammo-count"></span>
+          <div class="ar-ammo-bar" data-ar="ammo-bar"></div>
         </div>
         <div class="ar-boss hidden" data-ar="boss"><span>King mosquito</span><i><b data-ar="boss-fill"></b></i></div>
-        <div class="ar-crosshair" aria-hidden="true"></div>
+        <div class="ar-crosshair" data-ar="crosshair" aria-hidden="true"></div>
         <div class="ar-arrows" data-ar="arrows" aria-hidden="true"></div>
         <div class="ar-popups" data-ar="popups" aria-hidden="true"></div>
         <p class="ar-hint" data-ar="hint"></p>
-        <button class="ar-fire" type="button" data-ar="fire">Fire</button>
+        <button class="ar-round ar-bomb" type="button" data-ar="bomb" aria-label="Zap bomb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2.5 5 13.6h6l-1.4 7.9 8.9-11.6h-6z" fill="currentColor"/></svg><span class="ar-badge" data-ar="bomb-count">0</span></button>
+        <button class="ar-round ar-aim" type="button" data-ar="aim" aria-label="Aim: hold to look down the sight">AIM</button>
+        <button class="ar-round ar-round--small ar-reload" type="button" data-ar="reload" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="ar-round ar-fire" type="button" data-ar="fire">FIRE</button>
       </div>
       <div class="ar-sheet-wrap" data-ar="sheet"></div>
     `;
@@ -82,6 +96,24 @@ export class ARHuntScreen {
       this.engine?.fire();
     });
     layer.querySelector('[data-ar="pause"]')?.addEventListener('click', () => this.pauseRound());
+    const aim = layer.querySelector('[data-ar="aim"]');
+    const aimOn = (e: Event) => {
+      e.stopPropagation();
+      this.engine?.setAiming(true);
+    };
+    const aimOff = () => this.engine?.setAiming(false);
+    aim?.addEventListener('pointerdown', aimOn);
+    aim?.addEventListener('pointerup', aimOff);
+    aim?.addEventListener('pointercancel', aimOff);
+    aim?.addEventListener('pointerleave', aimOff);
+    layer.querySelector('[data-ar="reload"]')?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.engine?.reload();
+    });
+    layer.querySelector('[data-ar="bomb"]')?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.engine?.useBomb();
+    });
 
     this.showIntro();
   }
@@ -362,9 +394,29 @@ export class ARHuntScreen {
     if (!this.layer) return;
     const hearts = this.el('hearts');
     if (hearts) {
-      hearts.innerHTML = `<span class="on">${'♥'.repeat(h.hearts)}</span><span class="off">${'♥'.repeat(Math.max(0, h.maxHearts - h.hearts))}</span>`;
-      hearts.setAttribute('aria-label', `${h.hearts} of ${h.maxHearts} hearts`);
+      if (hearts.children.length !== h.maxHearts) hearts.innerHTML = '<i></i>'.repeat(h.maxHearts);
+      Array.from(hearts.children).forEach((seg, i) => seg.classList.toggle('on', i >= h.maxHearts - h.hearts));
+      hearts.parentElement?.setAttribute('aria-label', `${h.hearts} of ${h.maxHearts} hearts`);
     }
+    const ammoCount = this.el('ammo-count');
+    if (ammoCount) ammoCount.innerHTML = h.reloading ? '<small>Reloading</small>' : `${h.clip}<small>/${h.clipMax}</small>`;
+    const ammoBar = this.el('ammo-bar');
+    if (ammoBar) {
+      if (ammoBar.children.length !== h.clipMax) ammoBar.innerHTML = '<i></i>'.repeat(h.clipMax);
+      Array.from(ammoBar.children).forEach((seg, i) => seg.classList.toggle('on', !h.reloading && i >= h.clipMax - h.clip));
+      ammoBar.parentElement?.classList.toggle('is-low', h.clip <= 3 && !h.reloading);
+    }
+    this.el('reload')?.classList.toggle('is-active', h.reloading);
+    this.el('aim')?.classList.toggle('is-active', h.aiming);
+    this.el('crosshair')?.classList.toggle('is-aiming', h.aiming);
+    const bomb = this.el<HTMLButtonElement>('bomb');
+    if (bomb) {
+      bomb.disabled = h.bombs <= 0;
+      bomb.style.setProperty('--charge', String(h.bombCharge));
+      bomb.classList.toggle('is-ready', h.bombs > 0);
+    }
+    const bombCount = this.el('bomb-count');
+    if (bombCount) bombCount.textContent = String(h.bombs);
     const secs = Math.ceil(h.timeLeftSec);
     const time = this.el('time');
     if (time) {
@@ -372,7 +424,7 @@ export class ARHuntScreen {
       time.classList.toggle('is-low', secs <= 10);
     }
     const score = this.el('score');
-    if (score) score.textContent = `${h.score.toLocaleString()} pts`;
+    if (score) score.textContent = h.score.toLocaleString();
     const combo = this.el('combo');
     if (combo) {
       combo.textContent = `x${h.multiplier} combo`;

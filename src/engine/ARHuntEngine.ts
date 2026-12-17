@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { assetKit, createKitMosquito } from './AssetKit';
 import { computeComboMultiplier } from './GameRules';
 import { RunnerHeroRig } from './RunnerHeroRig';
+import { buildZapperRifle } from './arRifle';
+import { applyNightEnvironment } from './PostFX';
 import { INSECT_POINTS, seededRandom, type InsectKind } from './swarmParty';
 import {
   AR_BOSS_AT_SEC,
@@ -70,6 +72,16 @@ const KIND_INFO: Record<ArKind, { scale: number; hp: number; points: number; rad
 const BITE_DISTANCE = 0.32;
 const DIVE_DISTANCE = 1.0;
 const BOSS_HOVER_DISTANCE = 1.7;
+/** Shots per magazine, and how long a reload takes. */
+export const AR_CLIP_SIZE = 10;
+export const AR_RELOAD_SEC = 1.1;
+/** Zap Bomb: one charge per this many kills (max AR_MAX_BOMBS); hits every insect in front of you. */
+export const AR_KILLS_PER_BOMB = 8;
+export const AR_MAX_BOMBS = 2;
+const BOMB_RANGE = 4;
+const BOMB_CONE = THREE.MathUtils.degToRad(38);
+const HIP_FOV = 62;
+const AIM_FOV = 40;
 /** Guard Dadaji: each missed shot adds this much noise (0..100); noise fades at NOISE_FADE per second. */
 export const GUARD_MISS_NOISE = 24;
 const NOISE_FADE = 7;
@@ -95,6 +107,13 @@ export interface ArHud {
   mode: ArMode;
   /** Guard Dadaji: how close he is to waking up (0..100); null in hunt mode. */
   noise: number | null;
+  clip: number;
+  clipMax: number;
+  reloading: boolean;
+  bombs: number;
+  /** Progress to the next Zap Bomb, 0..1. */
+  bombCharge: number;
+  aiming: boolean;
 }
 
 export interface ArPopup {
@@ -294,8 +313,17 @@ export class ARHuntEngine {
   private haloMat: THREE.SpriteMaterial | null = null;
   /** First-person blaster held at the lower right of the view. */
   private readonly viewGun = new THREE.Group();
-  private readonly gunMuzzle = new THREE.Object3D();
-  private readonly gunFlash = new THREE.Group();
+  private gunMuzzle = new THREE.Object3D();
+  private gunFlash = new THREE.Group();
+  /** Where the sight's red dot sits on the rifle (model space). */
+  private sightDot = new THREE.Vector3();
+  /** 0 = rifle at the hip, 1 = aimed down the sight. */
+  private aimBlend = 0;
+  private aiming = false;
+  private clip = AR_CLIP_SIZE;
+  private reloadSec = 0;
+  private bombs = 0;
+  private killsTowardBomb = 0;
   private gunKick = 0;
   private gunClock = 0;
   private readonly gunParts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
@@ -381,6 +409,9 @@ export class ARHuntEngine {
         powerPreference: 'high-performance',
       });
       this.renderer.setClearColor(0x000000, 0);
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      // Cool neutral reflections so the rifle reads as dark gunmetal in any room.
+      applyNightEnvironment(this.renderer, this.scene, 0.7, 0xdde6f2);
       this.renderer.setPixelRatio(Math.min(dpr, 2));
     } catch {
       this.renderer = null; // No WebGL (tests, very old phones): the simulation still runs.
@@ -403,66 +434,108 @@ export class ARHuntEngine {
     this.resize();
   }
 
-  /** Cartoon blaster in camera space: right of centre, in the lower third, pointing at the crosshair. */
+  /** The detailed Zapper Rifle (src/engine/arRifle.ts), held in camera space. */
   private buildViewGun(): void {
-    const part = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
-      this.gunParts.push({ geometry, material });
-      return new THREE.Mesh(geometry, material);
-    };
-    const metal = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.55 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.4 });
-    const accent = new THREE.MeshStandardMaterial({ color: 0xff8a65, roughness: 0.45, metalness: 0.15 });
-    const glow = new THREE.MeshBasicMaterial({ color: 0x5eead4 });
-
-    const body = part(new THREE.BoxGeometry(0.07, 0.085, 0.3), metal);
-    const stripe = part(new THREE.BoxGeometry(0.074, 0.024, 0.2), accent);
-    stripe.position.set(0, 0.05, -0.02);
-    const barrel = part(new THREE.CylinderGeometry(0.022, 0.026, 0.2, 12), dark);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.01, -0.24);
-    const tip = part(new THREE.TorusGeometry(0.028, 0.009, 8, 16), glow);
-    tip.position.set(0, 0.01, -0.34);
-    const grip = part(new THREE.BoxGeometry(0.055, 0.13, 0.07), accent);
-    grip.position.set(0, -0.085, 0.07);
-    grip.rotation.x = -0.32;
-    const scope = part(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 12), dark);
-    scope.rotation.x = Math.PI / 2;
-    scope.position.set(0, 0.085, -0.02);
-    const lens = part(new THREE.CircleGeometry(0.018, 12), glow);
-    lens.position.set(0, 0.085, 0.041);
-
-    this.gunMuzzle.position.set(0, 0.01, -0.36);
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xfff1a8,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const flashCone = part(new THREE.ConeGeometry(0.05, 0.2, 7, 1, true), flashMat);
-    flashCone.rotation.x = -Math.PI / 2;
-    flashCone.position.z = -0.1;
-    const flashCore = part(new THREE.SphereGeometry(0.04, 8, 6), flashMat);
-    this.gunFlash.add(flashCone, flashCore);
-    this.gunFlash.position.copy(this.gunMuzzle.position);
-    this.gunFlash.visible = false;
-
-    this.viewGun.add(body, stripe, barrel, tip, grip, scope, lens, this.gunMuzzle, this.gunFlash);
-    this.viewGun.add(new THREE.PointLight(0xffffff, 0.6, 1.2));
+    const rifle = buildZapperRifle();
+    this.gunParts.push(...rifle.parts);
+    this.gunMuzzle = rifle.muzzle;
+    this.gunFlash = rifle.flash;
+    this.sightDot = rifle.sightDot;
+    this.viewGun.add(rifle.group);
+    // A soft fill light that travels with the rifle so its metal always reads, in any room.
+    const fill = new THREE.PointLight(0xffffff, 0.55, 1.4);
+    fill.position.set(-0.15, 0.2, 0.2);
+    this.viewGun.add(fill);
     this.camera.add(this.viewGun);
     this.poseViewGun();
   }
 
-  /** Rest pose plus a gentle idle sway and the kick after a shot. */
+  /**
+   * Hip pose (lower right, angled in) blended with the aim pose (sight dot on the screen centre),
+   * plus a gentle idle sway, the kick after a shot and a dip while reloading.
+   */
   private poseViewGun(): void {
-    const sway = Math.sin(this.gunClock * 1.6) * 0.004;
-    this.viewGun.position.set(0.2, -0.17 + sway + this.gunKick * 0.02, -0.44 + this.gunKick * 0.05);
-    this.viewGun.rotation.set(0.04 + this.gunKick * 0.22, 0.14, 0);
+    const a = this.aimBlend;
+    const sway = Math.sin(this.gunClock * 1.6) * 0.004 * (1 - a * 0.8);
+    const reloadDip = this.reloadSec > 0 ? Math.sin((1 - this.reloadSec / AR_RELOAD_SEC) * Math.PI) : 0;
+    const hip = { x: 0.13, y: -0.118, z: -0.29, rx: 0.05, ry: 0.16, rz: 0.03 };
+    // Aimed: the red dot sits on the view axis, a little in front of the eye.
+    const aim = { x: -this.sightDot.x, y: -this.sightDot.y, z: -0.34 - this.sightDot.z, rx: 0, ry: 0, rz: 0 };
+    const mix = (p: number, q: number) => p + (q - p) * a;
+    this.viewGun.position.set(
+      mix(hip.x, aim.x),
+      mix(hip.y, aim.y) + sway + this.gunKick * 0.012 - reloadDip * 0.06,
+      mix(hip.z, aim.z) + this.gunKick * (0.035 - a * 0.02)
+    );
+    this.viewGun.rotation.set(mix(hip.rx, aim.rx) + this.gunKick * (0.16 - a * 0.1) + reloadDip * 0.5, mix(hip.ry, aim.ry), mix(hip.rz, aim.rz) - reloadDip * 0.4);
     this.gunFlash.visible = this.gunKick > 0.45;
     if (this.gunFlash.visible) {
       this.gunFlash.scale.setScalar(0.6 + this.gunKick * 0.7);
       this.gunFlash.rotation.z = Math.random() * Math.PI * 2;
     }
+  }
+
+  /** Hold to aim down the sight: zooms in and brings the rifle up to the eye. */
+  setAiming(on: boolean): void {
+    this.aiming = on && this.phase === 'playing';
+  }
+
+  /** Reload now (also happens by itself when the magazine runs dry). */
+  reload(): void {
+    if (this.phase !== 'playing' || this.reloadSec > 0 || this.clip >= AR_CLIP_SIZE) return;
+    this.reloadSec = AR_RELOAD_SEC;
+    audioEngine.playReloadClick(false);
+    this.emitHud();
+  }
+
+  /** Zap Bomb: an electric burst that hits every insect in front of you, up to BOMB_RANGE metres. */
+  useBomb(): void {
+    if (this.phase !== 'playing' || this.bombs <= 0) return;
+    this.bombs -= 1;
+    this.camera.updateMatrixWorld();
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const pos = new THREE.Vector3();
+    audioEngine.playElectricBatZap(3, true);
+    nativeBridge.haptic('hit');
+    this.callbacks.onPopup({ text: 'Zap bomb!', x: 0, y: 0.3, tone: 'bonus' });
+    for (const b of [...this.bugs]) {
+      b.root.getWorldPosition(pos);
+      const d = pos.length();
+      if (d > BOMB_RANGE || pos.clone().normalize().angleTo(forward) > BOMB_CONE) continue;
+      this.burst(pos.clone(), this.sparkMat, 10);
+      b.hp -= 2;
+      if (b.hp <= 0) this.scoreKill(b, pos.clone().project(this.camera));
+    }
+    this.emitHud();
+  }
+
+  /** Scores a kill (combo, points, bomb charge, party report, popup) and removes the insect. */
+  private scoreKill(target: ArBug, ndc: THREE.Vector3): void {
+    this.combo += 1;
+    const mult = computeComboMultiplier(this.combo);
+    const points = KIND_INFO[target.kind].points * mult;
+    this.score += points;
+    this.kills += 1;
+    this.killsTowardBomb += 1;
+    if (this.killsTowardBomb >= AR_KILLS_PER_BOMB) {
+      this.killsTowardBomb = 0;
+      if (this.bombs < AR_MAX_BOMBS) {
+        this.bombs += 1;
+        this.callbacks.onPopup({ text: 'Zap bomb ready!', x: 0, y: -0.35, tone: 'bonus' });
+      }
+    }
+    if (target.kind === 'boss') this.bossDefeated = true;
+    const label =
+      target.kind === 'boss'
+        ? `King down! +${points}`
+        : target.kind === 'singer'
+          ? `Mic drop! +${points}`
+          : target.kind === 'cockroach'
+            ? `Cockroach! +${points}`
+            : `+${points}`;
+    this.callbacks.onKill?.(target.kind, points);
+    this.callbacks.onPopup({ text: label, x: ndc.x, y: ndc.y, tone: target.kind === 'normal' ? 'hit' : 'bonus' });
+    this.removeBug(target);
   }
 
   getPhase(): 'idle' | 'playing' | 'paused' | 'ended' {
@@ -508,6 +581,12 @@ export class ARHuntEngine {
     this.kills = 0;
     this.shots = 0;
     this.hits = 0;
+    this.clip = AR_CLIP_SIZE;
+    this.reloadSec = 0;
+    this.bombs = 0;
+    this.killsTowardBomb = 0;
+    this.aiming = false;
+    this.aimBlend = 0;
     this.combo = 0;
     this.hearts = AR_MAX_HEARTS;
     this.bitesTaken = 0;
@@ -536,6 +615,16 @@ export class ARHuntEngine {
   /** Fires one shot through the centre of the screen. */
   fire(): void {
     if (this.phase !== 'playing') return;
+    if (this.reloadSec > 0) {
+      audioEngine.playReloadClick(false);
+      return;
+    }
+    if (this.clip <= 0) {
+      this.reload();
+      return;
+    }
+    this.clip -= 1;
+    if (this.clip === 0) this.reloadSec = AR_RELOAD_SEC; // auto reload on the last round
     this.shots += 1;
     this.camera.updateMatrixWorld();
     const origin = new THREE.Vector3();
@@ -588,25 +677,9 @@ export class ARHuntEngine {
       return;
     }
 
-    this.combo += 1;
-    const mult = computeComboMultiplier(this.combo);
-    const points = KIND_INFO[target.kind].points * mult;
-    this.score += points;
-    this.kills += 1;
-    if (target.kind === 'boss') this.bossDefeated = true;
-    audioEngine.playGunshot(true, this.combo);
+    audioEngine.playGunshot(true, this.combo + 1);
     nativeBridge.haptic('hit');
-    const label =
-      target.kind === 'boss'
-        ? `King down! +${points}`
-        : target.kind === 'singer'
-          ? `Mic drop! +${points}`
-          : target.kind === 'cockroach'
-            ? `Cockroach! +${points}`
-            : `+${points}`;
-    this.callbacks.onKill?.(target.kind, points);
-    this.callbacks.onPopup({ text: label, x: ndc.x, y: ndc.y, tone: target.kind === 'normal' ? 'hit' : 'bonus' });
-    this.removeBug(target);
+    this.scoreKill(target, ndc);
     this.emitHud();
   }
 
@@ -981,6 +1054,21 @@ export class ARHuntEngine {
 
   private updateEffects(dt: number): void {
     this.gunClock += dt;
+    if (this.reloadSec > 0) {
+      this.reloadSec = Math.max(0, this.reloadSec - dt);
+      if (this.reloadSec === 0) {
+        this.clip = AR_CLIP_SIZE;
+        audioEngine.playReloadClick(true);
+        this.emitHud();
+      }
+    }
+    const aimTarget = this.aiming ? 1 : 0;
+    this.aimBlend += (aimTarget - this.aimBlend) * Math.min(1, dt * 12);
+    const fov = HIP_FOV + (AIM_FOV - HIP_FOV) * this.aimBlend;
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     if (this.dadaji && this.guardGroup?.parent) {
       this.dadaji.updatePose(dt, {
         mode: 'sleep',
@@ -1048,6 +1136,12 @@ export class ARHuntEngine {
       multiplier: computeComboMultiplier(this.combo),
       arrows,
       lookMode: this.gyro.has ? 'gyro' : 'drag',
+      clip: this.clip,
+      clipMax: AR_CLIP_SIZE,
+      reloading: this.reloadSec > 0,
+      bombs: this.bombs,
+      bombCharge: this.bombs >= AR_MAX_BOMBS ? 1 : this.killsTowardBomb / AR_KILLS_PER_BOMB,
+      aiming: this.aiming,
       mode: this.mode,
       noise: this.mode === 'guard' ? Math.round(this.noise) : null,
       bossHealth: boss ? boss.hp / KIND_INFO.boss.hp : null,

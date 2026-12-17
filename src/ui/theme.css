@@ -738,3 +738,25 @@ body.mode-3d .hud-center-info .hud-mechanic-pill {
 @media (max-height: 380px) {
   .ui-art.ui-art--hero { width: 108px; height: 81px; }
 }
+
+
+/* ---------- 3D game buttons: the same clean outline look as camera mode ----------
+   White rings over a see-through dark fill; a button's accent colour shows only when it is
+   ready or active (bat charged, aiming, reloading). */
+.pubg-btn {
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(12, 16, 30, 0.28);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  transition: transform 0.06s ease-out, background-color 0.1s ease-out, border-color 0.12s ease-out;
+}
+.pubg-btn:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.22); filter: none; }
+.pubg-btn svg { fill: #fff; }
+.pubg-btn-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+.pubg-btn.is-ready, .pubg-btn.is-active, .pubg-btn.is-bat-hot {
+  border-color: var(--btn-accent);
+  background: color-mix(in srgb, var(--btn-accent) 26%, rgba(12, 16, 30, 0.35));
+}
+.pubg-shoot { --btn-size: 84px; }
+.pubg-shoot .pubg-btn-lbl { font-size: 13px; }

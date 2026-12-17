@@ -198,14 +198,14 @@ export class PostFX {
  * Soft night sky reflections for metal, glass and wet surfaces: a dim blue-grey dome with a warm
  * top, baked once into an environment map.
  */
-export function applyNightEnvironment(renderer: THREE.WebGLRenderer, scene: THREE.Scene, intensity = 0.45): void {
+export function applyNightEnvironment(renderer: THREE.WebGLRenderer, scene: THREE.Scene, intensity = 0.45, domeColor = 0xfef3c7): void {
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x283548);
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(8, 12, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfef3c7, side: THREE.BackSide })
+      new THREE.MeshBasicMaterial({ color: domeColor, side: THREE.BackSide })
     );
     envScene.add(dome);
     scene.environment = pmrem.fromScene(envScene, 0.04).texture;

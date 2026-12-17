@@ -62,15 +62,6 @@ body.ar-camera-on .ar-room { display: none; }
   inset: 0;
   pointer-events: none;
 }
-.ar-top {
-  position: absolute;
-  top: calc(10px + env(safe-area-inset-top));
-  left: calc(12px + env(safe-area-inset-left));
-  right: calc(12px + env(safe-area-inset-right));
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
 .ar-chip {
   background: rgba(18, 22, 43, 0.82);
   border: 1px solid #343c6c;
@@ -81,16 +72,8 @@ body.ar-camera-on .ar-room { display: none; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ar-hearts .on { color: #ff6b81; letter-spacing: 2px; }
-.ar-hearts .off { color: #4a5179; letter-spacing: 2px; }
 .ar-chip.is-low { color: #ffb4a2; border-color: var(--ui-ar); }
 .ar-combo { background: var(--ui-sleep); color: var(--ui-on-accent); border-color: var(--ui-sleep-edge); }
-.ar-pause {
-  margin-left: auto;
-  pointer-events: auto;
-  cursor: pointer;
-  appearance: none;
-}
 
 .ar-boss {
   position: absolute;
@@ -180,25 +163,6 @@ body.ar-camera-on .ar-room { display: none; }
   text-align: center;
 }
 
-.ar-fire {
-  position: absolute;
-  right: calc(22px + env(safe-area-inset-right));
-  bottom: calc(22px + env(safe-area-inset-bottom));
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--ui-ar);
-  color: #1b1020;
-  font: 800 19px/1 var(--ui-font);
-  box-shadow: 0 5px 0 var(--ui-ar-edge);
-  pointer-events: auto;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.ar-fire:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ui-ar-edge); }
-.ar-fire.is-kick { animation: ar-kick 0.12s ease-out; }
-.ar-fire.is-hit { background: #ffd166; }
 @keyframes ar-kick {
   0% { transform: scale(0.94); }
   100% { transform: scale(1); }
@@ -322,3 +286,139 @@ body.ar-camera-on .ar-room { display: none; }
 .party-team { font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--ui-line); }
 .party-team--red { background: #e5484d; color: #fff; }
 .party-team--blue { background: #3b82f6; color: #fff; }
+
+/* ---------- HUD v2: clean outline controls ----------
+   Thin white rings over a see-through dark fill, slim bars on the edges, bold condensed numbers.
+   Everything sits on the live camera, so it is drawn light-on-dark with soft shadows. */
+.ar-tl, .ar-tc, .ar-tr {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ar-tl { left: calc(14px + env(safe-area-inset-left)); }
+.ar-tc { left: 50%; transform: translateX(-50%); }
+.ar-tr { right: calc(16px + env(safe-area-inset-right)); align-items: baseline; }
+.ar-time, .ar-score, .ar-ammo-count {
+  color: #fff;
+  font: 800 20px/1 var(--ui-font);
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+.ar-time.is-low { color: #ffb4a2; }
+.ar-score { font-size: 24px; }
+.ar-combo {
+  color: var(--ui-sleep);
+  font: 800 15px/1 var(--ui-font);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.ar-round {
+  position: absolute;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(12, 16, 30, 0.28);
+  color: #fff;
+  font: 800 16px/1 var(--ui-font);
+  letter-spacing: 1px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.06s ease-out, background-color 0.1s ease-out;
+}
+.ar-round svg { width: 28px; height: 28px; fill: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
+.ar-round:active, .ar-round.is-active { transform: scale(0.94); background: rgba(255, 255, 255, 0.22); }
+.ar-round:focus-visible { outline: 3px solid var(--ui-ar); outline-offset: 3px; }
+.ar-round--small { width: 52px; height: 52px; }
+.ar-round--small svg { width: 24px; height: 24px; }
+.ar-pause { position: static; }
+
+.ar-fire { right: calc(60px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); width: 96px; height: 96px; font-size: 18px; }
+.ar-fire.is-kick { animation: ar-kick 0.12s ease-out; }
+.ar-fire.is-hit { border-color: #ffd166; }
+.ar-reload { right: calc(66px + env(safe-area-inset-right)); bottom: calc(138px + env(safe-area-inset-bottom)); }
+.ar-reload.is-active svg { animation: ar-spin 0.8s linear infinite; }
+.ar-aim { left: calc(60px + env(safe-area-inset-left)); bottom: calc(30px + env(safe-area-inset-bottom)); }
+.ar-bomb { left: calc(72px + env(safe-area-inset-left)); bottom: calc(132px + env(safe-area-inset-bottom)); width: 60px; height: 60px; }
+/* The ring around the bomb button fills as it charges. */
+.ar-bomb::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(#5eead4 calc(var(--charge, 0) * 1turn), transparent 0);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%);
+  mask: radial-gradient(circle, transparent 62%, #000 63%);
+  opacity: 0.9;
+}
+.ar-bomb:disabled { opacity: 0.55; cursor: default; }
+.ar-bomb.is-ready { border-color: #5eead4; }
+.ar-bomb.is-ready svg { fill: #5eead4; }
+.ar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: #fff;
+  color: #12162b;
+  font: 800 13px/22px var(--ui-font);
+  text-align: center;
+  text-shadow: none;
+}
+
+/* Slim vertical health (left) and segmented ammo (right) bars. */
+.ar-health, .ar-ammo {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-58%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ar-health { left: calc(20px + env(safe-area-inset-left)); }
+.ar-ammo { right: calc(20px + env(safe-area-inset-right)); }
+.ar-health-icon svg { width: 20px; height: 20px; fill: #ff6b81; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
+.ar-health-bar, .ar-ammo-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 9px;
+  background: rgba(12, 16, 30, 0.3);
+}
+.ar-health-bar i { width: 10px; height: 34px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); }
+.ar-health-bar i.on { background: #ff6b81; }
+.ar-ammo-bar i { width: 10px; height: 11px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); }
+.ar-ammo-bar i.on { background: #fff; }
+.ar-ammo.is-low .ar-ammo-bar i.on { background: #ffb4a2; }
+.ar-ammo-count small { font-size: 12px; opacity: 0.85; margin-left: 1px; }
+
+/* Aiming: the rifle's red-dot sight takes over from the crosshair. */
+.ar-crosshair { transition: opacity 0.15s ease-out; }
+.ar-crosshair.is-aiming { opacity: 0; }
+
+@keyframes ar-spin { to { transform: rotate(360deg); } }
+@media (max-height: 380px) {
+  .ar-round { width: 72px; height: 72px; }
+  .ar-fire { width: 84px; height: 84px; }
+  .ar-reload { bottom: calc(118px + env(safe-area-inset-bottom)); }
+  .ar-bomb { bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .ar-health-bar i { height: 26px; }
+  .ar-ammo-bar i { height: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-reload.is-active svg { animation: none; }
+}

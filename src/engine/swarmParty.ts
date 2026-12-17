@@ -21,8 +21,8 @@ export const INSECT_POINTS: Record<InsectKind, number> = {
 };
 /** Highest combo multiplier a kill can carry (see computeComboMultiplier). */
 export const MAX_COMBO_MULTIPLIER = 5;
-/** Kills from one player closer together than this are not possible by hand, so they are ignored. */
-export const PARTY_MIN_KILL_GAP_MS = 120;
+/** More kills than this from one player inside one second are not possible (a Zap Bomb can hit several at once). */
+export const PARTY_MAX_KILLS_PER_SEC = 10;
 export const PARTY_BITE_PENALTY = 100;
 export const PARTY_MATCH_MS = 60_000;
 
@@ -36,7 +36,8 @@ export interface PartyPlayer {
   points: number;
   kills: number;
   bites: number;
-  lastKillAt: number;
+  /** Times of this player's latest kills (at most PARTY_MAX_KILLS_PER_SEC), for the rate limit. */
+  recentKills: number[];
 }
 
 export type PartyEvent =
@@ -69,7 +70,7 @@ export function applyPartyEvent(state: PartyState, ev: PartyEvent): PartyState {
       const p = s.players[ev.id];
       s.players[ev.id] = p
         ? { ...p, name: ev.name.slice(0, 16) || p.name, team: ev.team }
-        : { id: ev.id, name: ev.name.slice(0, 16) || 'Player', team: ev.team, points: 0, kills: 0, bites: 0, lastKillAt: -Infinity };
+        : { id: ev.id, name: ev.name.slice(0, 16) || 'Player', team: ev.team, points: 0, kills: 0, bites: 0, recentKills: [] };
       return s;
     }
     case 'leave':
@@ -83,7 +84,7 @@ export function applyPartyEvent(state: PartyState, ev: PartyEvent): PartyState {
       s.startedAt = ev.at;
       s.endsAt = ev.at + ev.durationMs;
       for (const id of Object.keys(s.players)) {
-        s.players[id] = { ...s.players[id], points: 0, kills: 0, bites: 0, lastKillAt: -Infinity };
+        s.players[id] = { ...s.players[id], points: 0, kills: 0, bites: 0, recentKills: [] };
       }
       return s;
     }
@@ -91,8 +92,9 @@ export function applyPartyEvent(state: PartyState, ev: PartyEvent): PartyState {
       const p = s.players[ev.id];
       const max = (INSECT_POINTS[ev.insect] ?? 0) * MAX_COMBO_MULTIPLIER;
       if (s.phase !== 'playing' || !p || ev.points <= 0 || ev.points > max) return base;
-      if (ev.at - p.lastKillAt < PARTY_MIN_KILL_GAP_MS) return base;
-      s.players[ev.id] = { ...p, points: p.points + Math.round(ev.points), kills: p.kills + 1, lastKillAt: ev.at };
+      const recent = p.recentKills.filter((at) => ev.at - at < 1000);
+      if (recent.length >= PARTY_MAX_KILLS_PER_SEC) return base;
+      s.players[ev.id] = { ...p, points: p.points + Math.round(ev.points), kills: p.kills + 1, recentKills: [...recent, ev.at] };
       return s;
     }
     case 'bitten': {
