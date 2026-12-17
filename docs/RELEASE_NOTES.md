@@ -1,5 +1,24 @@
 # Release notes
 
+## 1.2.0 (draft, branch `feat/ar-camera-mode`): camera mode
+
+Not built for the store yet. Before building: set `versionCode 22` and `versionName "1.2.0"` in `android/app/build.gradle`.
+
+### Play Store "What's new" (English, under 500 characters)
+
+```
+NEW: Camera mode! Mosquitoes fly around your real room. Turn your phone to find them and tap to shoot. Last 60 seconds and beat the King mosquito.
+• Your camera picture stays on your phone. Nothing is recorded or sent.
+• No camera, or rather not? Play it in a dark room instead.
+• Arrows at the edge show where the mosquitoes are hiding.
+```
+
+### Before you publish
+
+- Install the test APK (`android/app/release/machchhar-camera-mode-TEST.apk`, test ads, installs beside the Play app as a separate app) on 2–3 phones. Check: the view turns the right way when you turn left and right while holding the phone sideways (both ways round), mosquitoes are easy to see in a bright room and a dark room, and the frame rate stays smooth.
+- Play Console, App content, Data safety: the camera picture is not collected or shared (it is only shown on screen), so no new data type. Host the updated `privacy.html` (new camera section) first.
+- Paste the camera-mode paragraph from `PLAY_STORE_LISTING.md` into the full description, and record a real 15–30 second phone clip of camera mode for the store video and for Reels/Shorts.
+
 ## 1.1.0 (build 21), 16 December 2026
 
 Build 21 replaces build 20 (never upload build 20 after this). It adds the rewarded ad unit "Munna".

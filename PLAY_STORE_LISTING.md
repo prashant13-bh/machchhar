@@ -19,6 +19,11 @@ Dadaji ko mat jagao! Don't wake Grandpa!
 
 It's night, Dadaji is fast asleep, and the room is full of mosquitoes. You are Chhotu, with a silent rifle and a few bullets. Shoot every mosquito before they bite him, but stay quiet: misses, bites and noise wake him up.
 
+NEW: CAMERA MODE (from version 1.2.0; leave this paragraph out until then)
+• Mosquitoes fly around your real room, seen through your camera. Turn your phone to find them and tap to shoot.
+• Last 60 seconds, follow the arrows to the ones behind you, and beat the King mosquito.
+• Your camera picture stays on your phone. Nothing is recorded or sent. No camera? Play it in a dark room.
+
 THREE GAMES IN ONE
 
 SLEEP WATCH (2D)
